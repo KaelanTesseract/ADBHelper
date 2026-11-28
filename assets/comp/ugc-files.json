@@ -1,12 +1,5 @@
 {
-  "artifacts": {
-    "awakening": "1nZggXJjw6VvX4LMj-niBsFzD893hQda_",
-    "blazing": "1bC7cE5MoD7vgJA9gKxcA5hy4dm4En9h6",
-    "confining": "1jI3P6hxqV6tBdQdzpnDbiQ2gqryAL9sC",
-    "enlightening": "1M-2UBQXCHSouUvmlqtPXIKAtx7B28wAG",
-    "ironwall": "1WNDIYKoE3EN3uSuljKRDnRXN_jnhpGEE",
-    "starshard": "1MfkuAgw_OMaIgHzhnuLrFkAUu0jDeKZU"
-  },
+  "artifacts": {},
   "units": {
     "zanie-turret": "1NOVCx_UY_AE79v_dWgGWX9RGc9525RpN"
   },

@@ -184,9 +184,9 @@ const FACTIONS: [&str; 7] = [
     "Dimensional",
 ];
 
-/// Colour of a faction's name.
-fn faction_color(faction: &str) -> Rgba<u8> {
-    match faction {
+/// Colour of a faction, `None` for an unknown faction.
+pub(crate) fn known_faction_color(faction: &str) -> Option<Rgba<u8>> {
+    Some(match faction {
         "Lightbearer" => Rgba([236, 200, 96, 255]),
         "Mauler" => Rgba([232, 128, 80, 255]),
         "Wilder" => Rgba([126, 206, 108, 255]),
@@ -194,8 +194,13 @@ fn faction_color(faction: &str) -> Rgba<u8> {
         "Celestial" => Rgba([150, 210, 245, 255]),
         "Hypogean" => Rgba([196, 120, 230, 255]),
         "Dimensional" => Rgba([120, 150, 240, 255]),
-        _ => MUTED,
-    }
+        _ => return None,
+    })
+}
+
+/// Colour of a faction's name.
+pub(crate) fn faction_color(faction: &str) -> Rgba<u8> {
+    known_faction_color(faction).unwrap_or(MUTED)
 }
 
 /// The heroes by faction in the game's order, each faction sorted by

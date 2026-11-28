@@ -91,6 +91,34 @@ fn paint_picture(
     painter.add(egui::Shape::mesh(mesh));
 }
 
+/// The largest rect inside `bounds` with the aspect of a picture of `size`
+/// (width, height), centred; nothing is cut off or stretched.
+pub(super) fn fit_rect(bounds: egui::Rect, size: [usize; 2]) -> egui::Rect {
+    let (width, height) = (size[0].max(1) as f32, size[1].max(1) as f32);
+    let scale = (bounds.width() / width).min(bounds.height() / height);
+    egui::Rect::from_center_size(bounds.center(), egui::vec2(width * scale, height * scale))
+}
+
+/// A picture that brings its own hex frame, drawn whole: its height equals
+/// the full height of the hex with circumradius `radius`.
+fn paint_framed(
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    radius: f32,
+    texture: &egui::TextureHandle,
+) {
+    let size = texture.size();
+    let height = radius * 2.0;
+    let width = height * size[0].max(1) as f32 / size[1].max(1) as f32;
+    let rect = egui::Rect::from_center_size(center, egui::vec2(width, height));
+    painter.image(
+        texture.id(),
+        rect,
+        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+        egui::Color32::WHITE,
+    );
+}
+
 /// Text centred in a hex, wrapped to its width.
 fn hex_text(painter: &egui::Painter, center: egui::Pos2, radius: f32, text: &str, size: f32) {
     let galley = painter.layout(
@@ -114,13 +142,14 @@ pub(super) fn paint_unit(
     radius: f32,
     texture: Option<&egui::TextureHandle>,
     name: &str,
+    faction: Option<&str>,
     dimmed: bool,
 ) {
     paint_hex(
         painter,
         center,
         radius,
-        Some(ColorTokens::BG_FIELD),
+        Some(comp_image::faction_backdrop(faction).map_or(ColorTokens::BG_FIELD, color)),
         egui::Stroke::NONE,
     );
     match texture {
@@ -284,6 +313,7 @@ impl CompBuilder {
                             radius - 3.0,
                             self.textures.get(&unit_key(&placed.unit)),
                             &self.unit_name(&placed.unit),
+                            self.unit_faction(&placed.unit),
                             false,
                         );
                         let ring = if duplicate {
@@ -344,31 +374,23 @@ impl CompBuilder {
                 }
                 Kind::Artifact { side, index, slot } => {
                     match slot {
-                        Some(key) => {
-                            paint_hex(
-                                &painter,
-                                center,
-                                radius,
-                                Some(ColorTokens::BG_SECTION),
-                                egui::Stroke::new(2.0, ColorTokens::BORDER_CONTROL),
-                            );
-                            match self.textures.get(&format!("artifact:{key}")) {
-                                Some(picture) => paint_picture(
+                        Some(key) => match self.textures.get(&format!("artifact:{key}")) {
+                            Some(picture) => paint_framed(&painter, center, radius, picture),
+                            None => {
+                                paint_hex(
                                     &painter,
                                     center,
-                                    radius - 2.0,
-                                    picture,
-                                    egui::Color32::WHITE,
-                                ),
-                                None => {
-                                    let name = artifacts()
-                                        .iter()
-                                        .find(|artifact| &artifact.key == key)
-                                        .map_or(key.as_str(), |artifact| artifact.name.as_str());
-                                    hex_text(&painter, center, radius, name, 10.0);
-                                }
+                                    radius,
+                                    Some(ColorTokens::BG_SECTION),
+                                    egui::Stroke::new(2.0, ColorTokens::BORDER_CONTROL),
+                                );
+                                let name = artifacts()
+                                    .iter()
+                                    .find(|artifact| &artifact.key == key)
+                                    .map_or(key.as_str(), |artifact| artifact.name.as_str());
+                                hex_text(&painter, center, radius, name, 10.0);
                             }
-                        }
+                        },
                         None => paint_hex(
                             &painter,
                             center,
@@ -510,6 +532,7 @@ impl CompBuilder {
             30.0,
             self.textures.get(&unit_key(&unit)),
             &self.unit_name(&unit),
+            self.unit_faction(&unit),
             false,
         );
         paint_hex(

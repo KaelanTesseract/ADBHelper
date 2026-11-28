@@ -6,8 +6,9 @@ use crate::afk_journey::progression::hero_db::{is_supreme_plus, tier_badge};
 use crate::comp::data::{artifacts, grid};
 use crate::comp::{Comp, PlayerStyle, Team, Tile, TileKind, UnitId, ViewOptions, TEAM_NAMES};
 use crate::hero_box_image::{
-    blend, draw_hero, draw_label, name_lines, rounded_rect, BoxHero, BACKGROUND, BADGE,
-    FRAME_COLOR, GOLD, LIGHT, MUTED, PANEL, PLACEHOLDER, TEXT_SIZE, TILE, TILE_HEIGHT,
+    blend, draw_hero, draw_label, known_faction_color, name_lines, rounded_rect, BoxHero,
+    BACKGROUND, BADGE, FRAME_COLOR, GOLD, LIGHT, MUTED, PANEL, PLACEHOLDER, TEXT_SIZE, TILE,
+    TILE_HEIGHT,
 };
 use crate::localization::tr;
 use crate::text_raster::{draw_text, text_width};
@@ -70,6 +71,25 @@ const TEAMS_PER_ROW: usize = 5;
 pub struct UnitPicture {
     pub name: String,
     pub portrait: Option<RgbaImage>,
+    /// Faction ("Wilder"); sets the colour behind the portrait. `None` or an
+    /// unknown faction keeps the neutral fill.
+    pub faction: Option<String>,
+}
+
+/// How far the faction colour is darkened towards the panel colour behind a
+/// portrait, so the (transparent) portrait stays readable.
+const FACTION_DARKEN: f32 = 0.6;
+
+/// The fill behind a portrait: the faction colour of the Hero Box picture,
+/// `FACTION_DARKEN` of the way towards the panel colour. No colour without a
+/// known faction (`None`).
+pub fn faction_backdrop(faction: Option<&str>) -> Option<Rgba<u8>> {
+    let color = faction.and_then(known_faction_color)?;
+    let mix = |index: usize| {
+        let (from, to) = (f32::from(color.0[index]), f32::from(PANEL.0[index]));
+        (from + (to - from) * FACTION_DARKEN).round() as u8
+    };
+    Some(Rgba([mix(0), mix(1), mix(2), 255]))
 }
 
 /// Where the pictures come from; the caller loads them.
@@ -161,6 +181,24 @@ fn hex_picture(
     for (dx, dy, pixel) in scaled.enumerate_pixels() {
         let (x, y) = ((left + dx as f32) as u32, (upper + dy as f32) as u32);
         blend(image, x, y, *pixel, hex_coverage(x, y, center, apothem));
+    }
+}
+
+/// `picture` whole, scaled so its height equals the full height of the hex
+/// with circumradius `radius`, aspect kept, centred on the hex centre. For
+/// pictures that bring their own hex frame and transparent corners.
+fn framed_picture(image: &mut RgbaImage, picture: &RgbaImage, center: (f32, f32), radius: f32) {
+    let height = (radius * 2.0).round().max(1.0) as u32;
+    let width = ((picture.width() as f32 * height as f32 / picture.height().max(1) as f32).round())
+        .max(1.0) as u32;
+    let scaled = imageops::resize(picture, width, height, imageops::FilterType::Triangle);
+    let left = (center.0 - width as f32 / 2.0).round();
+    let upper = (center.1 - height as f32 / 2.0).round();
+    for (dx, dy, pixel) in scaled.enumerate_pixels() {
+        let (x, y) = (left + dx as f32, upper + dy as f32);
+        if x >= 0.0 && y >= 0.0 {
+            blend(image, x as u32, y as u32, *pixel, 1.0);
+        }
     }
 }
 
@@ -449,7 +487,12 @@ fn render_team(
         let placed = team.units.get(id);
         if let Some(placed) = placed {
             let unit = (pictures.unit)(&placed.unit);
-            hex_fill(&mut image, center, apothem - RING, PLACEHOLDER);
+            hex_fill(
+                &mut image,
+                center,
+                apothem - RING,
+                faction_backdrop(unit.faction.as_deref()).unwrap_or(PLACEHOLDER),
+            );
             match &unit.portrait {
                 Some(portrait) => hex_picture(&mut image, portrait, center, apothem - RING, true),
                 None => name_in_hex(&mut image, center, apothem - RING, &unit.name, 13.0),
@@ -503,17 +546,17 @@ fn draw_artifacts(image: &mut RgbaImage, scene: &Scene, pictures: &Pictures) {
             hex_ring(image, center, apothem, 2.0, GRID_LINE);
             continue;
         };
-        hex_fill(image, center, apothem, PANEL);
-        match (pictures.artifact)(key) {
-            Some(picture) => hex_picture(image, &picture, center, apothem - 2.0, false),
-            None => {
-                let name = artifacts()
-                    .iter()
-                    .find(|a| &a.key == key)
-                    .map_or(key.as_str(), |a| a.name.as_str());
-                name_in_hex(image, center, apothem, name, 10.0);
-            }
+        if let Some(picture) = (pictures.artifact)(key) {
+            // The picture carries its own frame.
+            framed_picture(image, &picture, center, apothem * 2.0 / SQRT3);
+            continue;
         }
+        hex_fill(image, center, apothem, PANEL);
+        let name = artifacts()
+            .iter()
+            .find(|a| &a.key == key)
+            .map_or(key.as_str(), |a| a.name.as_str());
+        name_in_hex(image, center, apothem, name, 10.0);
         hex_ring(image, center, apothem, 2.0, FRAME_COLOR);
     }
 }
@@ -620,14 +663,19 @@ pub fn ascension_picture(
                 supreme_plus: gold,
                 badge,
                 ex_level: placed.ex_level,
-                faction: String::new(),
+                faction: unit.faction.clone().unwrap_or_default(),
             };
             draw_hero(&mut image, &hero, x as u32, y as u32);
             continue;
         }
         let apothem = ASC_HEX * SQRT3 / 2.0;
         let center = (x + TILE as f32 / 2.0, y + ASC_HEX);
-        hex_fill(&mut image, center, apothem, PLACEHOLDER);
+        hex_fill(
+            &mut image,
+            center,
+            apothem,
+            faction_backdrop(unit.faction.as_deref()).unwrap_or(PLACEHOLDER),
+        );
         match &unit.portrait {
             Some(portrait) => hex_picture(&mut image, portrait, center, apothem - RING, true),
             None => name_in_hex(&mut image, center, apothem - RING, &unit.name, 13.0),
@@ -681,6 +729,7 @@ mod tests {
         UnitPicture {
             name: name.clone(),
             portrait: None,
+            faction: None,
         }
     }
 
@@ -867,6 +916,80 @@ mod tests {
         );
         assert_eq!(normal.dimensions(), turned.dimensions());
         assert_ne!(normal.as_raw(), turned.as_raw());
+    }
+
+    fn tile_center(team: &Team, id: u8) -> (f32, f32) {
+        scene(team, &plain(), true)
+            .items
+            .iter()
+            .find_map(|item| match &item.kind {
+                Kind::Tile { id: tile, .. } if *tile == id => Some(item.center),
+                _ => None,
+            })
+            .expect("tile")
+    }
+
+    #[test]
+    fn a_hero_with_a_faction_gets_its_colour_behind_the_portrait() {
+        let plain_hero = |id: &UnitId| UnitPicture {
+            faction: None,
+            ..named(id)
+        };
+        let wilder = |id: &UnitId| UnitPicture {
+            faction: Some("Wilder".into()),
+            ..named(id)
+        };
+        let unknown = |id: &UnitId| UnitPicture {
+            faction: Some("Nowhere".into()),
+            ..named(id)
+        };
+        let artifact = no_artifact;
+        let team = team_with_unit(None);
+        let draw = |unit: &dyn Fn(&UnitId) -> UnitPicture| {
+            let pictures = pictures(unit, &artifact);
+            team_picture(&team, "T", &plain(), &PlayerStyle::default(), &pictures)
+        };
+        let (neutral, green, other) = (draw(&plain_hero), draw(&wilder), draw(&unknown));
+        let (cx, cy) = tile_center(&team, 1);
+        // Inside the hex, away from the name text in the middle.
+        let (x, y) = ((cx - HEX * 0.6) as u32, (cy - HEX * 0.1) as u32);
+        assert_ne!(neutral.get_pixel(x, y), green.get_pixel(x, y));
+        assert_eq!(neutral.get_pixel(x, y), other.get_pixel(x, y));
+        assert_eq!(
+            Some(*green.get_pixel(x, y)),
+            faction_backdrop(Some("Wilder"))
+        );
+    }
+
+    #[test]
+    fn a_framed_artifact_picture_is_drawn_whole_with_its_aspect() {
+        let red = Rgba([200, 20, 20, 255]);
+        let tall = |_: &str| Some(RgbaImage::from_pixel(180, 200, red));
+        let unit = named;
+        let mut team = Team::new();
+        team.artifacts[0][0] = Some("blazing".into());
+        let pictures = pictures(&unit, &tall);
+        let image = team_picture(&team, "T", &plain(), &PlayerStyle::default(), &pictures);
+        let (cx, cy) = scene(&team, &plain(), true)
+            .items
+            .iter()
+            .find_map(|item| match &item.kind {
+                Kind::Artifact { slot: Some(_), .. } => Some(item.center),
+                _ => None,
+            })
+            .expect("artifact slot");
+        let height = (ART_HEX * SQRT3 / 2.0 - HEX_GAP / 2.0) * 4.0 / SQRT3;
+        let half_width = height * 0.9 / 2.0;
+        assert_eq!(*image.get_pixel(cx as u32, cy as u32), red);
+        // Whole picture, no hex clipping: the corner of its box is filled.
+        let corner = (
+            (cx + half_width - 3.0) as u32,
+            (cy - height / 2.0 + 3.0) as u32,
+        );
+        assert_eq!(*image.get_pixel(corner.0, corner.1), red);
+        // Aspect kept, no stretching: just outside the width stays background.
+        let outside = ((cx + half_width + 3.0) as u32, cy as u32);
+        assert_eq!(*image.get_pixel(outside.0, outside.1), BACKGROUND);
     }
 
     /// Writes a sample picture to `ADBHELPER_SAMPLE_PICTURE` for a look.

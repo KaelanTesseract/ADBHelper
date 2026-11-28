@@ -60,10 +60,12 @@ fn unit_picture(heroes: &BTreeMap<String, HeroRecord>, unit: &UnitId) -> UnitPic
             Some(hero) => UnitPicture {
                 name: hero.name.clone(),
                 portrait: super::hero_box::portrait_image(hero),
+                faction: Some(hero.faction.clone()),
             },
             None => UnitPicture {
                 name: id.clone(),
                 portrait: None,
+                faction: None,
             },
         },
         UnitId::Special(key) => UnitPicture {
@@ -72,6 +74,7 @@ fn unit_picture(heroes: &BTreeMap<String, HeroRecord>, unit: &UnitId) -> UnitPic
                 .find(|special| &special.key == key)
                 .map_or_else(|| key.clone(), |special| special.name.clone()),
             portrait: crate::assets::open_found(&format!("comp/units/{key}.png")),
+            faction: None,
         },
     }
 }
@@ -337,7 +340,7 @@ impl CompBuilder {
             Some(picture) => {
                 painter.image(
                     picture.id(),
-                    rect.shrink(6.0),
+                    super::comp_builder_board::fit_rect(rect.shrink(2.0), picture.size()),
                     egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
                     egui::Color32::WHITE,
                 );

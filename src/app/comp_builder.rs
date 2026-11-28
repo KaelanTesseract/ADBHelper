@@ -342,6 +342,14 @@ impl CompBuilder {
         }
     }
 
+    /// Faction of a hero from the loaded list; special units have none.
+    pub(super) fn unit_faction(&self, unit: &UnitId) -> Option<&str> {
+        match unit {
+            UnitId::Hero(id) => self.heroes.get(id).map(|hero| hero.faction.as_str()),
+            UnitId::Special(_) => None,
+        }
+    }
+
     pub(super) fn unit_name(&self, unit: &UnitId) -> String {
         match unit {
             UnitId::Hero(id) => self
@@ -678,6 +686,10 @@ impl CompBuilder {
                 LIST_HEX - gap / 2.0,
                 self.textures.get(&key),
                 &unit.name,
+                match unit.id {
+                    UnitId::Hero(_) => Some(unit.faction.as_str()),
+                    UnitId::Special(_) => None,
+                },
                 dimmed,
             );
             if let Some(color) = ring {
