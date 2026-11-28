@@ -52,6 +52,10 @@ Source: "..\THIRD_PARTY.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "..\target\assets\*"; DestDir: "{app}\assets"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 
+[InstallDelete]
+; Older installers put the portraits (WebP) in {app}\portraits; they now live in {app}\assets.
+Type: filesandordirs; Name: "{app}\portraits"
+
 [Icons]
 Name: "{autoprograms}\ADBHelper"; Filename: "{app}\ADBHelper.exe"
 Name: "{autodesktop}\ADBHelper"; Filename: "{app}\ADBHelper.exe"; Tasks: desktopicon

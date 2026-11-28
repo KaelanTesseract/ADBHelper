@@ -59,7 +59,7 @@ Kein Nutzer lädt Bilder selbst von den Quellen. Das gilt für **alle** Bilder: 
 - `Sign-Release.ps1` signiert das Archiv wie EXE und Installer (`.minisig`).
 - Der Installer bringt die Bilder weiterhin mit (aus demselben Ordner wie das Archiv).
 - **Update in der App:** Beim Update lädt der Updater zusätzlich das Archiv des neuen Releases von GitHub, prüft SHA-256 (GitHub-`digest`) und Signatur wie bei der EXE und entpackt es nach `%APPDATA%\ADBHelper\assets\`. Gleiche Version wie installiert (Versionsvergleich) entfällt der Download.
-- **Erster Start ohne Bilder** (z. B. einzelne EXE ohne Installer): Die App lädt das Archiv des eigenen, installierten Releases einmal von GitHub nach; der Knopf "Porträts laden" in der Hero Box tut dasselbe.
+- **Erster Start ohne Bilder** (z. B. einzelne EXE ohne Installer): Die App lädt das Archiv des eigenen, installierten Releases einmal von GitHub nach; der Knopf "Bilder laden" in der Hero Box tut dasselbe.
 - Gesucht wird in dieser Reihenfolge: zuerst der Ordner mit der neueren `assets.json` (Installer-Ordner neben der EXE bzw. `%APPDATA%\ADBHelper\assets\`), dann bereits früher geladene Dateien im alten Ordner `heroes\portraits\web`.
 - Die bisherigen Laufzeit-Downloads direkt von afjk-characters (Porträts, Fraktionssymbole) **entfallen**. Neue Helden oder Bilder kommen mit dem nächsten Release.
 - Fehlt trotzdem ein Bild, zeigt die App die Ersatzdarstellung (Profilausschnitt bzw. Schrift-Wabe), ohne nachzuladen.
