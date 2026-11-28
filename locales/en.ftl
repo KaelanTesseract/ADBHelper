@@ -748,6 +748,7 @@ comp-error-side-full = At most { $max } heroes per side.
 comp-error-already-in-team = This hero is already in the team.
 comp-load-warning = The saved teams could not be read, starting empty: { $warning }
 comp-save-failed = The teams could not be saved: { $error }
+comp-save-off = The saved teams could not be read, so changes are not saved this session and the file stays as it is: { $warning }
 comp-skills-none = No skills in the hero database yet. Scan the hero database in Settings.
 comp-skills-special = A summon or phantimal; it has no skills of its own here.
 comp-skill-cooldown = Cooldown { $seconds } s

@@ -8,39 +8,71 @@ use super::team::{Comp, Team, UnitId, TEAM_NAMES};
 
 const FILE: &str = "comps.json";
 
+/// What reading `comps.json` gave.
+#[derive(Debug)]
+pub struct Loaded {
+    pub comp: Comp,
+    pub warning: Option<String>,
+    /// `false` when the file is there but could not be read (locked, no
+    /// access): saving would overwrite the real teams, so it stays off for
+    /// this session.
+    pub can_save: bool,
+}
+
 /// Reads `comps.json`. A file that cannot be read as JSON is moved to
 /// `comps.json.broken`, the warning says so, and an empty comp starts.
-pub fn load() -> (Comp, Option<String>) {
+pub fn load() -> Loaded {
     let known: BTreeSet<String> =
         crate::afk_journey::progression::hero_db::HeroDatabase::load_quietly()
             .heroes
             .into_keys()
             .collect();
     match crate::settings::file(FILE) {
-        Ok(path) => load_from(&path, &known),
-        Err(error) => (Comp::new(), Some(error.to_string())),
+        Ok(path) => load_from(&path, &known, read_file),
+        Err(error) => Loaded {
+            comp: Comp::new(),
+            warning: Some(error.to_string()),
+            can_save: false,
+        },
     }
+}
+
+fn read_file(path: &Path) -> std::io::Result<Vec<u8>> {
+    std::fs::read(path)
 }
 
 pub fn save(comp: &Comp) -> Result<(), String> {
     crate::settings::write(FILE, &to_bytes(comp)?).map_err(|e| e.to_string())
 }
 
-fn load_from(path: &Path, known_heroes: &BTreeSet<String>) -> (Comp, Option<String>) {
-    let bytes = match std::fs::read(path) {
+fn load_from(
+    path: &Path,
+    known_heroes: &BTreeSet<String>,
+    read: impl Fn(&Path) -> std::io::Result<Vec<u8>>,
+) -> Loaded {
+    let empty = |warning: Option<String>, can_save: bool| Loaded {
+        comp: Comp::new(),
+        warning,
+        can_save,
+    };
+    let bytes = match read(path) {
         Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return (Comp::new(), None),
-        Err(error) => return (Comp::new(), Some(format!("{}: {error}", path.display()))),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return empty(None, true),
+        Err(error) => return empty(Some(format!("{}: {error}", path.display())), false),
     };
     match parse(&bytes, known_heroes) {
-        Ok(comp) => (comp, None),
+        Ok(comp) => Loaded {
+            comp,
+            warning: None,
+            can_save: true,
+        },
         Err(error) => {
             let broken = path.with_extension("json.broken");
-            let warning = match std::fs::rename(path, &broken) {
-                Ok(()) => format!("{}: {error}", broken.display()),
-                Err(e) => format!("{}: {error} ({e})", path.display()),
-            };
-            (Comp::new(), Some(warning))
+            match std::fs::rename(path, &broken) {
+                Ok(()) => empty(Some(format!("{}: {error}", broken.display())), true),
+                // The broken file is still in place; keep it for the user.
+                Err(e) => empty(Some(format!("{}: {error} ({e})", path.display())), false),
+            }
         }
     }
 }
@@ -186,12 +218,30 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         let path = folder.join("comps.json");
         std::fs::write(&path, b"{ not json").unwrap();
-        let (comp, warning) = load_from(&path, &heroes(&[]));
-        assert_eq!(comp, Comp::new());
-        assert!(warning.unwrap().contains("comps.json.broken"));
+        let loaded = load_from(&path, &heroes(&[]), read_file);
+        assert_eq!(loaded.comp, Comp::new());
+        assert!(loaded.warning.unwrap().contains("comps.json.broken"));
+        assert!(loaded.can_save);
         assert!(folder.join("comps.json.broken").exists());
         assert!(!path.exists());
-        assert_eq!(load_from(&path, &heroes(&[])).1, None);
+        assert_eq!(load_from(&path, &heroes(&[]), read_file).warning, None);
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn an_unreadable_file_turns_saving_off() {
+        let path = Path::new("comps.json");
+        let locked = |_: &Path| -> std::io::Result<Vec<u8>> {
+            Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+        };
+        let loaded = load_from(path, &heroes(&[]), locked);
+        assert_eq!(loaded.comp, Comp::new());
+        assert!(loaded.warning.unwrap().contains("comps.json"));
+        assert!(!loaded.can_save);
+        let missing = |_: &Path| -> std::io::Result<Vec<u8>> {
+            Err(std::io::Error::from(std::io::ErrorKind::NotFound))
+        };
+        let loaded = load_from(path, &heroes(&[]), missing);
+        assert_eq!((loaded.warning, loaded.can_save), (None, true));
     }
 }

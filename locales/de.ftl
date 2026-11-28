@@ -748,6 +748,7 @@ comp-error-side-full = Höchstens { $max } Helden je Seite.
 comp-error-already-in-team = Dieser Held ist schon im Team.
 comp-load-warning = Die gespeicherten Teams waren nicht lesbar, es beginnt leer: { $warning }
 comp-save-failed = Die Teams konnten nicht gespeichert werden: { $error }
+comp-save-off = Die gespeicherten Teams waren nicht lesbar. Änderungen werden in dieser Sitzung nicht gespeichert, die Datei bleibt unverändert: { $warning }
 comp-skills-none = Noch keine Fertigkeiten in der Heldendatenbank. Scanne die Heldendatenbank in den Einstellungen.
 comp-skills-special = Eine Beschwörung oder ein Phantimal; hier ohne eigene Fertigkeiten.
 comp-skill-cooldown = Abklingzeit { $seconds } s

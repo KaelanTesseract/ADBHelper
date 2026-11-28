@@ -101,6 +101,11 @@ pub(super) struct CompBuilder {
     pub(super) others: Vec<UnitEntry>,
     /// The comp as last written, so it is saved only after a change.
     saved: Option<Comp>,
+    /// The comp whose write failed; tried again only after the next change.
+    failed_save: Option<Comp>,
+    /// `comps.json` exists but could not be read: nothing is written this
+    /// session, so the real teams are not overwritten.
+    save_off: bool,
     confirm_clear_all: bool,
     pub(super) skill_window: Option<SkillWindow>,
     /// Artifact slot chosen on the board for the next artifact of the list.
@@ -222,10 +227,17 @@ impl CompBuilder {
 
     fn ensure_loaded(&mut self, context: &egui::Context) {
         if !self.loaded {
-            let (comp, warning) = store::load();
-            self.comp = comp;
+            let loaded = store::load();
+            self.comp = loaded.comp;
             self.saved = Some(self.comp.clone());
-            self.message = warning.map(|warning| tr!("comp-load-warning", warning = warning));
+            self.save_off = !loaded.can_save;
+            self.message = loaded.warning.map(|warning| {
+                if loaded.can_save {
+                    tr!("comp-load-warning", warning = warning)
+                } else {
+                    tr!("comp-save-off", warning = warning)
+                }
+            });
             self.loaded = true;
         }
         if !self.units_loaded {
@@ -315,10 +327,19 @@ impl CompBuilder {
         if !self.loaded || self.saved.as_ref() == Some(&self.comp) {
             return;
         }
-        if let Err(error) = store::save(&self.comp) {
-            self.message = Some(tr!("comp-save-failed", error = error));
+        if self.save_off || self.failed_save.as_ref() == Some(&self.comp) {
+            return;
         }
-        self.saved = Some(self.comp.clone());
+        match store::save(&self.comp) {
+            Ok(()) => {
+                self.saved = Some(self.comp.clone());
+                self.failed_save = None;
+            }
+            Err(error) => {
+                self.message = Some(tr!("comp-save-failed", error = error));
+                self.failed_save = Some(self.comp.clone());
+            }
+        }
     }
 
     pub(super) fn unit_name(&self, unit: &UnitId) -> String {
