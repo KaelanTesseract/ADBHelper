@@ -1,17 +1,16 @@
-//! The hero database scan: every owned hero's progress, current stats and
-//! skills into `heroes.json`, plus the full roster and facts.
+//! The hero database scan: every owned hero's progress and current stats
+//! into `heroes.json`, plus the full roster, facts and the skills of the
+//! picture package (gacha.gg).
 
 use super::hero::{ascension, exclusive_level, reference};
 use super::{tr, ActivityEvent, Driver, GameMode};
 use crate::afk_journey::error::ActionError;
 use crate::afk_journey::progression::hero_db::portrait_folder;
 use crate::afk_journey::progression::hero_db::{
-    today, HeroDatabase, HeroRecord, Progress, Skill, Unrecognized,
+    today, HeroDatabase, HeroRecord, Progress, Unrecognized,
 };
 use crate::afk_journey::progression::hero_identity::{identify, learn_title};
-use crate::afk_journey::progression::{
-    hall, hero_card, hero_facts, hero_portraits, hero_skills, hero_stats,
-};
+use crate::afk_journey::progression::{hall, hero_card, hero_facts, hero_portraits, hero_stats};
 use crate::afk_journey::text_match::ascii_key;
 use crate::afk_journey::vision;
 use std::collections::BTreeMap;
@@ -76,21 +75,6 @@ pub(super) fn merged_progress(
         ascension: ascension.or_else(|| old.and_then(|old| old.ascension.clone())),
         ex_weapon: ex_weapon.or_else(|| old.and_then(|old| old.ex_weapon)),
         scanned: day.to_owned(),
-    }
-}
-
-/// Puts the skills read in the game in place of earlier ones of the same
-/// slot, keeping the facts (cooldown, unlock) those had.
-pub(super) fn replace_game_skills(record: &mut HeroRecord, skills: Vec<Skill>) {
-    for mut skill in skills {
-        if let Some(index) = record.skills.iter().position(|old| old.slot == skill.slot) {
-            let old = record.skills.remove(index);
-            skill.cooldown_s = skill.cooldown_s.or(old.cooldown_s);
-            if skill.unlock.is_none() {
-                skill.unlock = old.unlock;
-            }
-        }
-        record.skills.push(skill);
     }
 }
 
@@ -206,7 +190,7 @@ fn save_portrait(
     }
 }
 
-/// The hero profile again after Hero Stats or the skill tab closed.
+/// The hero profile again after Hero Stats closed.
 fn back_on_profile(driver: &Driver<'_>) -> Result<super::Screen, ActionError> {
     driver
         .wait_for(hall::hero_profile)?
@@ -221,7 +205,7 @@ fn save(db: &mut HeroDatabase) -> Result<(), ActionError> {
 /// How much the hero database scan reads per hero.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Depth {
-    /// Ascension, EX weapon, stars, current stats and skills (Settings).
+    /// Ascension, EX weapon, stars and current stats (Settings).
     Full { max_age_days: Option<u32> },
     /// Only ascension, EX weapon and its stars (Hero Box).
     Quick,
@@ -315,6 +299,8 @@ pub(super) fn scan(
     if matches!(depth, Depth::Full { .. }) {
         db.merge_facts(&hero_facts::fetch_facts(log, driver.cancelled)?);
     }
+    // Skills come from the picture package (gacha.gg), not from the game.
+    db.merge_bundled_skills();
     save(&mut db)?;
     let aliases = alias_keys();
     let roster_size = db.heroes.len().max(1);
@@ -417,16 +403,10 @@ pub(super) fn scan(
             if let Some(id) = fresh {
                 let stats = hero_stats::read_stats(driver, &profile)?;
                 profile = back_on_profile(driver)?;
-                let skills = hero_skills::read_skills(driver, &profile)?;
-                profile = back_on_profile(driver)?;
                 let record = db.heroes.get_mut(&id).expect("identified hero exists");
                 if let Some(stats) = stats {
                     record.stats = Some(stats);
                     record.sources.insert("stats".into(), "game".into());
-                }
-                if !skills.is_empty() {
-                    replace_game_skills(record, skills);
-                    record.sources.insert("skills".into(), "game".into());
                 }
             }
             save(&mut db)?;
@@ -456,7 +436,7 @@ pub(super) fn scan(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::afk_journey::progression::hero_db::{HeroRecord, Skill, Stats};
+    use crate::afk_journey::progression::hero_db::{HeroRecord, Stats};
 
     fn with_stats(scanned: &str) -> HeroRecord {
         HeroRecord {
@@ -504,32 +484,6 @@ mod tests {
         assert_eq!(db.heroes.len(), 1, "{:?}", db.heroes.keys());
         assert!(db.heroes["ash-wing"].owned);
         assert_eq!(db.heroes["ash-wing"].name, "Ash Wing");
-    }
-
-    #[test]
-    fn game_skills_keep_the_facts_of_their_slot() {
-        let mut record = HeroRecord::default();
-        record.skills.push(Skill {
-            slot: "s1".into(),
-            cooldown_s: Some(15.0),
-            unlock: Some("Unlocks at Level 11".into()),
-            source: "afjk-characters".into(),
-            ..Skill::default()
-        });
-        replace_game_skills(
-            &mut record,
-            vec![Skill {
-                slot: "s1".into(),
-                name: "Soul Plunder".into(),
-                source: "game".into(),
-                ..Skill::default()
-            }],
-        );
-        assert_eq!(record.skills.len(), 1);
-        let s1 = &record.skills[0];
-        assert_eq!(s1.name, "Soul Plunder");
-        assert_eq!(s1.unlock.as_deref(), Some("Unlocks at Level 11"));
-        assert_eq!(s1.cooldown_s, Some(15.0));
     }
 
     #[test]

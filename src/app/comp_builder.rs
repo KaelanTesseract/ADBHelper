@@ -2,7 +2,7 @@
 //! list on the right and the tools on the left (`comp_builder_tools`).
 
 use super::*;
-use crate::afk_journey::progression::hero_db::{HeroDatabase, HeroRecord};
+use crate::afk_journey::progression::hero_db::{HeroDatabase, HeroRecord, Skill};
 use crate::afk_journey::progression::hero_portraits;
 use crate::comp::board::Side;
 use crate::comp::data::{maps, special_units};
@@ -252,7 +252,8 @@ impl CompBuilder {
     }
 
     fn load_units(&mut self, context: &egui::Context) {
-        let db = HeroDatabase::load_quietly();
+        let mut db = HeroDatabase::load_quietly();
+        db.merge_bundled_skills();
         self.units = db
             .heroes
             .iter()
@@ -764,31 +765,14 @@ impl CompBuilder {
                             .max_height(440.0)
                             .show(ui, |ui| {
                                 for skill in skills {
+                                    show_skill(ui, skill);
+                                }
+                                if skills.iter().any(|s| s.source == "gacha.gg") {
                                     ui.label(
-                                        egui::RichText::new(skill_title(&skill.name, &skill.slot))
-                                            .strong()
-                                            .color(ColorTokens::TEXT_PRIMARY),
+                                        egui::RichText::new(tr!("comp-skills-credit"))
+                                            .small()
+                                            .color(ColorTokens::TEXT_SECONDARY),
                                     );
-                                    let mut facts = Vec::new();
-                                    if let Some(seconds) = skill.cooldown_s {
-                                        facts.push(tr!("comp-skill-cooldown", seconds = seconds));
-                                    }
-                                    if let Some(unlock) = &skill.unlock {
-                                        facts.push(tr!(
-                                            "comp-skill-unlock",
-                                            unlock = unlock_condition(unlock)
-                                        ));
-                                    }
-                                    if !facts.is_empty() {
-                                        ui.label(
-                                            egui::RichText::new(facts.join("  |  "))
-                                                .color(ColorTokens::TEXT_SECONDARY),
-                                        );
-                                    }
-                                    if !skill.text.is_empty() {
-                                        ui.label(skill.text.as_str());
-                                    }
-                                    ui.add_space(SpaceTokens::SM);
                                 }
                             });
                     }
@@ -858,14 +842,82 @@ impl PlayerApp {
     }
 }
 
-/// "Name (ULT)", or only the slot when the name is unknown.
-fn skill_title(name: &str, slot: &str) -> String {
-    let slot = slot.to_uppercase();
-    if name.trim().is_empty() {
-        slot
-    } else {
-        format!("{} ({slot})", name.trim())
+/// One skill: slot and name, cooldowns and unlock, its text, then every
+/// level with its unlock.
+fn show_skill(ui: &mut egui::Ui, skill: &Skill) {
+    ui.label(
+        egui::RichText::new(skill_title(&skill.name, &slot_label(&skill.slot)))
+            .strong()
+            .color(ColorTokens::TEXT_PRIMARY),
+    );
+    let mut facts = Vec::new();
+    if let Some(seconds) = skill.cooldown_s {
+        facts.push(tr!("comp-skill-cooldown", seconds = seconds));
     }
+    if let Some(seconds) = skill.initial_cooldown_s {
+        facts.push(tr!("comp-skill-initial-cooldown", seconds = seconds));
+    }
+    if let Some(energy) = skill.energy {
+        facts.push(tr!("comp-skill-energy", energy = energy));
+    }
+    if let Some(unlock) = &skill.unlock {
+        facts.push(unlock_label(unlock));
+    }
+    if !facts.is_empty() {
+        ui.label(egui::RichText::new(facts.join("  |  ")).color(ColorTokens::TEXT_SECONDARY));
+    }
+    if !skill.text.is_empty() {
+        ui.label(skill.text.as_str());
+    }
+    for level in &skill.levels {
+        if level.text.is_empty() {
+            continue;
+        }
+        let mut head = tr!("comp-skill-level", level = level.level);
+        if let Some(unlock) = &level.unlock {
+            head = format!("{head} | {}", unlock_label(unlock));
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.label(
+                egui::RichText::new(format!("{head}: "))
+                    .strong()
+                    .color(ColorTokens::TEXT_SECONDARY),
+            );
+            ui.label(level.text.as_str());
+        });
+    }
+    ui.add_space(SpaceTokens::SM);
+}
+
+/// The translated slot name ("ULT", "S1", "Focus"); an unknown slot as
+/// stored, in capitals.
+fn slot_label(slot: &str) -> String {
+    match slot {
+        "ult" => tr!("comp-skill-slot-ult").to_owned(),
+        "s1" => tr!("comp-skill-slot-s1").to_owned(),
+        "s2" => tr!("comp-skill-slot-s2").to_owned(),
+        "s3" => tr!("comp-skill-slot-s3").to_owned(),
+        "season" => tr!("comp-skill-slot-season").to_owned(),
+        "focus" => tr!("comp-skill-slot-focus").to_owned(),
+        "ex" => tr!("comp-skill-slot-ex").to_owned(),
+        "enhance" => tr!("comp-skill-slot-enhance").to_owned(),
+        other => other.to_uppercase(),
+    }
+}
+
+/// "ULT · Name", or only the slot when the name is unknown.
+fn skill_title(name: &str, slot: &str) -> String {
+    if name.trim().is_empty() {
+        slot.to_owned()
+    } else {
+        tr!("comp-skill-title", slot = slot, name = name.trim())
+    }
+}
+
+/// "Unlocks at Level 11" from a stored "Unlocks at Level 11" or "Level 11".
+fn unlock_label(unlock: &str) -> String {
+    tr!("comp-skill-unlock", unlock = unlock_condition(unlock))
 }
 
 /// The stored unlock text without its leading "Unlocks at" ("Unlocks at
@@ -883,8 +935,9 @@ mod tests {
 
     #[test]
     fn skill_texts_say_things_once() {
-        assert_eq!(skill_title("", "ult"), "ULT");
-        assert_eq!(skill_title("Soul Plunder", "s1"), "Soul Plunder (S1)");
+        assert_eq!(skill_title("", "ULT"), "ULT");
+        assert!(skill_title("Soul Plunder", "S1").contains("Soul Plunder"));
+        assert_eq!(slot_label("game3"), "GAME3");
         assert_eq!(unlock_condition("Unlocks at Level 11"), "Level 11");
         assert_eq!(unlock_condition("Legendary+"), "Legendary+");
     }

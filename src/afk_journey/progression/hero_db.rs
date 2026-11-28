@@ -2,6 +2,7 @@
 //! facts from afjk-characters (numbers only, no texts), and what the hero
 //! database scan read in the game.
 
+use super::hero_skills_web::{BaseStats, WebSkills};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -49,6 +50,9 @@ pub struct HeroRecord {
     pub progress: Option<Progress>,
     pub stats: Option<Stats>,
     pub skills: Vec<Skill>,
+    /// Base stats per ascension tier at level 240, from gacha.gg.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base_stats: Option<BaseStats>,
     /// Where each part came from: "list", "facts", "stats", "skills", and
     /// "user" for a hero the user added in the Hero Box.
     pub sources: BTreeMap<String, String>,
@@ -129,12 +133,16 @@ pub struct Skill {
     pub name: String,
     pub level: Option<u32>,
     pub cooldown_s: Option<f64>,
+    /// Cooldown before the first cast in a battle.
+    pub initial_cooldown_s: Option<f64>,
     pub range: Option<String>,
     pub energy: Option<u32>,
     pub unlock: Option<String>,
     pub levels: Vec<SkillLevel>,
-    /// Text read in the user's own game; never copied from other sources.
+    /// Text read in the user's own game, or from gacha.gg (used with their
+    /// written permission, shipped in the picture package).
     pub text: String,
+    /// "game", "afjk-characters" or "gacha.gg".
     pub source: String,
 }
 
@@ -144,6 +152,10 @@ pub struct SkillLevel {
     pub level: u32,
     /// The numbers in the order they appear in the skill text.
     pub values: Vec<f64>,
+    /// "Unlocks at Level 51", "Season Level 101", "Hero Focus 2", "EX +5".
+    pub unlock: Option<String>,
+    /// What the level adds.
+    pub text: String,
 }
 
 /// Facts about one hero from afjk-characters: numbers and categories only.
@@ -162,6 +174,14 @@ pub struct SkillFacts {
     pub slot: String,
     pub cooldown_s: Option<f64>,
     pub unlock: Option<String>,
+}
+
+/// Display order of the skill slots; unknown slots last.
+fn slot_rank(slot: &str) -> usize {
+    ["ult", "s1", "s2", "s3", "season", "focus", "ex", "enhance"]
+        .iter()
+        .position(|s| *s == slot)
+        .unwrap_or(usize::MAX)
 }
 
 /// The short badge of an ascension as shown in the Hero Box: "S+", "P3",
@@ -365,6 +385,79 @@ impl HeroDatabase {
             record
                 .sources
                 .insert("facts".into(), "afjk-characters".into());
+        }
+    }
+
+    /// Puts the skills from gacha.gg (`data/hero-skills.json`) into their
+    /// slots: name, text, cooldowns, unlock and levels come from there; what
+    /// the game showed stays only where gacha.gg has nothing. Base stats are
+    /// replaced; the stats read in the game stay. Unknown heroes are skipped.
+    pub fn merge_web_skills(&mut self, web: &WebSkills) {
+        for (id, hero) in &web.heroes {
+            let Some(record) = self.heroes.get_mut(id) else {
+                continue;
+            };
+            if hero.skills.is_empty() && hero.base_stats.is_none() {
+                continue;
+            }
+            for skill in &hero.skills {
+                let index = match record.skills.iter().position(|s| s.slot == skill.slot) {
+                    Some(index) => index,
+                    None => {
+                        record.skills.push(Skill {
+                            slot: skill.slot.clone(),
+                            ..Skill::default()
+                        });
+                        record.skills.len() - 1
+                    }
+                };
+                let target = &mut record.skills[index];
+                if !skill.name.is_empty() {
+                    target.name.clone_from(&skill.name);
+                }
+                if !skill.text.is_empty() {
+                    target.text.clone_from(&skill.text);
+                }
+                target.cooldown_s = skill.cooldown_s.or(target.cooldown_s);
+                target.initial_cooldown_s = skill.initial_cooldown_s.or(target.initial_cooldown_s);
+                target.energy = skill.energy.or(target.energy);
+                if skill.unlock.is_some() {
+                    target.unlock.clone_from(&skill.unlock);
+                }
+                if !skill.levels.is_empty() {
+                    target.levels = skill
+                        .levels
+                        .iter()
+                        .map(|level| SkillLevel {
+                            level: level.level,
+                            values: Vec::new(),
+                            unlock: level.unlock.clone(),
+                            text: level.text.clone(),
+                        })
+                        .collect();
+                }
+                "gacha.gg".clone_into(&mut target.source);
+            }
+            record.skills.sort_by_key(|s| slot_rank(&s.slot));
+            if hero.base_stats.is_some() {
+                record.base_stats.clone_from(&hero.base_stats);
+            }
+            if !hero.skills.is_empty() {
+                record.sources.insert("skills".into(), "gacha.gg".into());
+            }
+        }
+    }
+
+    /// [`Self::merge_web_skills`] with the file of the picture package, when
+    /// it is installed; read once per run.
+    pub fn merge_bundled_skills(&mut self) {
+        static BUNDLED: std::sync::OnceLock<Option<WebSkills>> = std::sync::OnceLock::new();
+        let bundled = BUNDLED.get_or_init(|| {
+            let path = crate::assets::find(super::hero_skills_web::FILE)?;
+            serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+        });
+        if let Some(web) = bundled {
+            self.merge_web_skills(web);
         }
     }
 
@@ -669,6 +762,99 @@ mod tests {
         assert_eq!(db.version, 1);
         assert_eq!(db.heroes["frieren"].name, "Frieren");
         assert!(db.heroes["frieren"].skills.is_empty());
+    }
+
+    #[test]
+    fn old_skills_without_level_texts_load() {
+        let db: HeroDatabase = serde_json::from_str(
+            r#"{"heroes":{"frieren":{"name":"Frieren","skills":[
+                {"slot":"s1","name":"Zoltraak","cooldown_s":12,
+                 "levels":[{"level":2,"values":[150]}]}]}}}"#,
+        )
+        .unwrap();
+        let s1 = &db.heroes["frieren"].skills[0];
+        assert_eq!(s1.initial_cooldown_s, None);
+        assert_eq!(s1.levels[0].unlock, None);
+        assert!(s1.levels[0].text.is_empty());
+    }
+
+    #[test]
+    fn web_skills_fill_the_slots_and_leave_game_stats_alone() {
+        use super::super::hero_skills_web::{BaseStats, WebHero, WebSkill, WebSkillLevel};
+        let mut db = listed(&["Frieren"]);
+        let stats = Stats {
+            scanned: "2026-11-20".into(),
+            ..Stats::default()
+        };
+        let frieren = db.heroes.get_mut("frieren").unwrap();
+        frieren.stats = Some(stats.clone());
+        frieren.skills.push(Skill {
+            slot: "s1".into(),
+            name: "Zoltraak (misread)".into(),
+            level: Some(3),
+            cooldown_s: Some(15.0),
+            range: Some("5 tiles".into()),
+            text: "old game text".into(),
+            source: "game".into(),
+            ..Skill::default()
+        });
+        let mut web = WebSkills::default();
+        web.heroes.insert(
+            "frieren".into(),
+            WebHero {
+                skills: vec![
+                    WebSkill {
+                        slot: "s1".into(),
+                        name: "Zoltraak".into(),
+                        cooldown_s: Some(12.0),
+                        initial_cooldown_s: Some(3.0),
+                        unlock: Some("Unlocks at Level 11".into()),
+                        text: "Shoots a beam.".into(),
+                        levels: vec![WebSkillLevel {
+                            level: 2,
+                            unlock: Some("Unlocks at Level 71".into()),
+                            text: "Shoots two beams.".into(),
+                        }],
+                        ..WebSkill::default()
+                    },
+                    WebSkill {
+                        slot: "ult".into(),
+                        name: "Judradjim".into(),
+                        energy: Some(1000),
+                        text: "Strikes everything.".into(),
+                        ..WebSkill::default()
+                    },
+                ],
+                base_stats: Some(BaseStats {
+                    level: Some(240),
+                    ..BaseStats::default()
+                }),
+            },
+        );
+        web.heroes.insert("nobody".into(), WebHero::default());
+        db.merge_web_skills(&web);
+
+        assert!(!db.heroes.contains_key("nobody"), "only known heroes");
+        let frieren = &db.heroes["frieren"];
+        assert_eq!(frieren.stats.as_ref(), Some(&stats));
+        assert_eq!(frieren.base_stats.as_ref().unwrap().level, Some(240));
+        assert_eq!(frieren.skills.len(), 2);
+        let s1 = frieren.skills.iter().find(|s| s.slot == "s1").unwrap();
+        assert_eq!(s1.name, "Zoltraak");
+        assert_eq!(s1.text, "Shoots a beam.");
+        assert_eq!(s1.cooldown_s, Some(12.0));
+        assert_eq!(s1.initial_cooldown_s, Some(3.0));
+        assert_eq!(s1.unlock.as_deref(), Some("Unlocks at Level 11"));
+        assert_eq!(s1.levels[0].text, "Shoots two beams.");
+        assert_eq!(s1.levels[0].unlock.as_deref(), Some("Unlocks at Level 71"));
+        assert_eq!(s1.source, "gacha.gg");
+        // Game-read values stay where the web has none.
+        assert_eq!(s1.level, Some(3));
+        assert_eq!(s1.range.as_deref(), Some("5 tiles"));
+        let ult = frieren.skills.iter().find(|s| s.slot == "ult").unwrap();
+        assert_eq!(ult.energy, Some(1000));
+        assert_eq!(frieren.skills[0].slot, "ult", "skills in slot order");
+        assert_eq!(frieren.sources["skills"], "gacha.gg");
     }
 
     fn listed(names: &[&str]) -> HeroDatabase {

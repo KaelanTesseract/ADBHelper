@@ -182,6 +182,7 @@ pub(super) fn portrait_image(hero: &HeroRecord) -> Option<image::RgbaImage> {
 impl PlayerApp {
     fn load_hero_box(&mut self, context: &egui::Context) {
         let mut db = HeroDatabase::load_quietly();
+        db.merge_bundled_skills();
         db.move_strays();
         self.hero_box.unrecognized = std::mem::take(&mut db.unrecognized);
         let mut known: Vec<(String, String)> = db

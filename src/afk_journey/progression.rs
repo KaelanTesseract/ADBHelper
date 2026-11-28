@@ -7,7 +7,7 @@ pub mod hero_db;
 mod hero_facts;
 mod hero_identity;
 pub mod hero_portraits;
-mod hero_skills;
+pub mod hero_skills_web;
 mod hero_stats;
 pub mod scanner;
 mod shop;
