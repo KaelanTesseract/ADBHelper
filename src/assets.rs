@@ -28,10 +28,11 @@ struct Manifest {
     files: BTreeMap<String, String>,
 }
 
-/// The stored picture for `relative`, searched in this order: next to the EXE
-/// (`assets`, then the `portraits` folder of older installers), then
-/// `%APPDATA%\ADBHelper\assets`, then the old download folder
-/// `heroes\portraits\web`.
+/// The stored picture for `relative`, searched in this order: of `assets`
+/// next to the EXE and `%APPDATA%\ADBHelper\assets` first the one whose
+/// `assets.json` is newer (a folder without one counts as oldest; the EXE
+/// folder on a tie), then the other, then the `portraits` folder of older
+/// installers, then the old download folder `heroes\portraits\web`.
 pub fn find(relative: &str) -> Option<PathBuf> {
     find_in(relative, exe_dir().as_deref(), data_dir().as_deref())
 }
@@ -108,21 +109,36 @@ fn candidates(relative: &str, exe_dir: Option<&Path>, data_dir: Option<&Path>) -
         ["factions", file] => Some(vec!["factions", *file]),
         _ => None,
     };
-    let mut paths = Vec::new();
-    if let Some(exe) = exe_dir {
-        paths.push(joined(exe.join(FOLDER), &parts));
-        if let Some(legacy) = &legacy {
-            paths.push(joined(exe.join("portraits"), legacy));
+    // The newer of the two picture folders comes first: an in-app update
+    // refreshes only APPDATA, a new installer only the folder next to the EXE.
+    let mut folders: Vec<&Path> = [exe_dir, data_dir].into_iter().flatten().collect();
+    if let [exe, data] = folders.as_slice() {
+        if folder_version(data) > folder_version(exe) {
+            folders.reverse();
         }
     }
-    if let Some(data) = data_dir {
-        paths.push(joined(data.join(FOLDER), &parts));
-        if let Some(legacy) = &legacy {
+    let mut paths: Vec<PathBuf> = folders
+        .into_iter()
+        .map(|dir| joined(dir.join(FOLDER), &parts))
+        .collect();
+    if let Some(legacy) = &legacy {
+        if let Some(exe) = exe_dir {
+            paths.push(joined(exe.join("portraits"), legacy));
+        }
+        if let Some(data) = data_dir {
             let web = data.join("heroes").join("portraits").join("web");
             paths.push(joined(web, legacy));
         }
     }
     paths
+}
+
+/// Version of the pictures in `<dir>/assets`; `None` (oldest) without a
+/// readable `assets.json`.
+fn folder_version(dir: &Path) -> Option<semver::Version> {
+    let bytes = fs::read(dir.join(FOLDER).join(MANIFEST)).ok()?;
+    let manifest: Manifest = serde_json::from_slice(&bytes).ok()?;
+    semver::Version::parse(manifest.version.trim_start_matches('v')).ok()
 }
 
 fn find_in(relative: &str, exe_dir: Option<&Path>, data_dir: Option<&Path>) -> Option<PathBuf> {
@@ -156,11 +172,7 @@ fn installed_version_in(exe_dir: Option<&Path>, data_dir: Option<&Path>) -> Opti
     [exe_dir, data_dir]
         .into_iter()
         .flatten()
-        .filter_map(|dir| {
-            let bytes = fs::read(dir.join(FOLDER).join(MANIFEST)).ok()?;
-            let manifest: Manifest = serde_json::from_slice(&bytes).ok()?;
-            semver::Version::parse(manifest.version.trim_start_matches('v')).ok()
-        })
+        .filter_map(folder_version)
         .max()
         .map(|version| version.to_string())
 }
@@ -567,12 +579,13 @@ mod tests {
         // New pictures exist only in the new folders.
         data.write(&web("classes/mage.png"), b"mage");
         assert_eq!(find("classes/mage.png"), None);
-        // Lookup order: next to the EXE (new, then old installer), then APPDATA.
+        // Lookup order: both new folders (next to the EXE first when neither
+        // is newer), then the old installer folder, then the old downloads.
         let data_new = data.write("assets/portraits/aliceth.png", ALICETH);
-        assert_eq!(find("portraits/aliceth.png"), Some(data_new));
-        let exe_old = exe.write("portraits/aliceth.png", ALICETH);
+        assert_eq!(find("portraits/aliceth.png"), Some(data_new.clone()));
+        exe.write("portraits/aliceth.png", ALICETH);
         let exe_old_faction = exe.write("portraits/factions/wilder.png", WILDER);
-        assert_eq!(find("portraits/aliceth.png"), Some(exe_old));
+        assert_eq!(find("portraits/aliceth.png"), Some(data_new));
         assert_eq!(find("factions/wilder.png"), Some(exe_old_faction));
         let exe_new = exe.write("assets/portraits/aliceth.png", ALICETH);
         assert_eq!(find("portraits/aliceth.png"), Some(exe_new));
@@ -584,6 +597,35 @@ mod tests {
             list_in("portraits", Some(&exe.0), Some(&data.0)),
             ["aliceth.png", "thoran.png"]
         );
+    }
+
+    #[test]
+    fn the_newer_picture_folder_comes_first() {
+        let exe = TempDir::new();
+        let data = TempDir::new();
+        let installer = exe.write("assets/portraits/x.png", b"A");
+        let update = data.write("assets/portraits/x.png", b"B");
+        exe.write("portraits/x.png", b"legacy");
+        let find = || find_in("portraits/x.png", Some(&exe.0), Some(&data.0));
+        // The in-app update is newer than the installer.
+        exe.write("assets/assets.json", br#"{"version":"0.6.0","files":{}}"#);
+        data.write("assets/assets.json", br#"{"version":"0.6.1","files":{}}"#);
+        assert_eq!(find(), Some(update.clone()));
+        // The portrait names for web_portrait follow the same order.
+        data.write("assets/portraits/y.png", b"B");
+        assert_eq!(
+            list_in("portraits", Some(&exe.0), Some(&data.0)),
+            ["x.png", "y.png"]
+        );
+        // A newer installer wins over an older update.
+        exe.write("assets/assets.json", br#"{"version":"0.7.0","files":{}}"#);
+        assert_eq!(find(), Some(installer.clone()));
+        // A folder without a list counts as oldest.
+        fs::remove_file(exe.0.join("assets/assets.json")).unwrap();
+        assert_eq!(find(), Some(update));
+        fs::remove_file(data.0.join("assets/assets.json")).unwrap();
+        exe.write("assets/assets.json", br#"{"version":"0.1.0","files":{}}"#);
+        assert_eq!(find(), Some(installer));
     }
 
     #[test]
