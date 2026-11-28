@@ -1,0 +1,21 @@
+{
+  "id": 4,
+  "name": "plague-creeper",
+  "season": 8,
+  "range": 20,
+  "damage": "magic",
+  "faction": "graveborn",
+  "class": "tank",
+  "targeting": true,
+  "tags": ["debuff", "temp-buff"],
+  "rules": [
+    {
+      "team": "ally",
+      "goal": {
+        "target": "melee"
+      },
+      "weight": "mark",
+      "note": "Plague Creeper's Spirit Mark shields the allied hero in front of it and adds melee damage, best a melee hero."
+    }
+  ]
+}

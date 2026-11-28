@@ -1,0 +1,6 @@
+[
+  { "key": "zanie-turret", "name": "Zanie Turret", "faction": "lightbearer", "class": "marksman" },
+  { "key": "phraesto-clone", "name": "Phraesto Clone", "faction": "hypogean", "class": "tank" },
+  { "key": "elijah", "name": "Elijah", "faction": "celestial", "class": "support" },
+  { "key": "lailah", "name": "Lailah", "faction": "celestial", "class": "support" }
+]

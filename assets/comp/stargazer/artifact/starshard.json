@@ -1,0 +1,10 @@
+{
+  "id": 2,
+  "name": "starshard",
+  "season": 0,
+  "stats": {
+    "haste": 4.8,
+    "hp": 10.2
+  },
+  "tags": ["debuff"]
+}

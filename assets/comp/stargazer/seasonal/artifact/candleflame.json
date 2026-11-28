@@ -1,0 +1,21 @@
+{
+  "id": 7,
+  "name": "candleflame",
+  "season": 8,
+  "stats": {
+    "atk": 18.7,
+    "hp": 21.4,
+    "vitality": 14
+  },
+  "rules": [
+    {
+      "team": "ally",
+      "goal": {
+        "target": "tank",
+        "others": 0.5
+      },
+      "weight": "aim",
+      "note": "Candleflame's flame follows the frontmost ally and heals by its HP, best a tank, and any hero before a phantimal."
+    }
+  ]
+}

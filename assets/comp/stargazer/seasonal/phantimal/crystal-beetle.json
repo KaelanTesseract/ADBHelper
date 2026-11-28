@@ -1,0 +1,21 @@
+{
+  "id": 3,
+  "name": "crystal-beetle",
+  "season": 8,
+  "range": 1,
+  "damage": "physical",
+  "faction": "mauler",
+  "class": "rogue",
+  "targeting": true,
+  "tags": ["airborne", "haste", "temp-buff"],
+  "rules": [
+    {
+      "team": "ally",
+      "goal": {
+        "target": "tank"
+      },
+      "weight": "mark",
+      "note": "Crystal Beetle's Spirit Mark goes to the allied hero in front of it and cuts the damage they take, best a tank."
+    }
+  ]
+}

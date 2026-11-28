@@ -62,6 +62,17 @@ The pictures are artwork of AFK Journey; all rights belong to its publisher.
 They are not part of this repository, carry no license, and are shown only
 inside ADBHelper.
 
+## Comp Builder data (Stargazer)
+
+The arena maps, the 45-tile hex grid, the artifact lists and the phantimal
+data in [`assets/comp/stargazer/`](assets/comp/stargazer/) are copied
+unchanged from [Stargazer](https://github.com/tmdict/stargazer)
+([afkstargazer.com](https://afkstargazer.com)), which publishes its code and
+data under the MIT License (Copyright (c) 2025 Stargazer; full text in
+[`licenses/stargazer-MIT.txt`](licenses/stargazer-MIT.txt)).
+[`assets/comp/units.json`](assets/comp/units.json) adds a few summons and is
+part of ADBHelper.
+
 ## Rust crates
 
 All other code comes from Rust crates under the permissive licenses allowed in

@@ -1,0 +1,21 @@
+{
+  "id": 2,
+  "name": "seralyth",
+  "season": 8,
+  "range": 1,
+  "damage": "physical",
+  "faction": "wilder",
+  "class": "warrior",
+  "targeting": true,
+  "tags": ["debuff"],
+  "rules": [
+    {
+      "team": "ally",
+      "goal": {
+        "target": "damage"
+      },
+      "weight": "mark",
+      "note": "Seralyth's Spirit Mark goes to the allied hero behind her and adds damage against enemies with lowered stats, best a damage dealer."
+    }
+  ]
+}

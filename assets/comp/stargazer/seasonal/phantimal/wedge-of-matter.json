@@ -1,0 +1,31 @@
+{
+  "id": 5,
+  "name": "wedge-of-matter",
+  "season": 8,
+  "range": 20,
+  "damage": "magic",
+  "faction": "celestial",
+  "class": "support",
+  "qualifyingFactions": ["hypogean", "celestial"],
+  "targeting": true,
+  "tags": ["debuff", "haste"],
+  "rules": [
+    {
+      "team": "ally",
+      "goal": {
+        "target": "tank"
+      },
+      "weight": "mark",
+      "note": "The Wedge of Matter's Spirit Mark goes to the allied hero in front of it, raising their stats and cutting the damage they take from enemies within 2 tiles, best a tank."
+    },
+    {
+      "team": "ally",
+      "from": "companion",
+      "goal": {
+        "target": "haste"
+      },
+      "weight": "mark",
+      "note": "The Wedge of Power's Spirit Mark goes to the allied hero behind it, granting Haste and more damage against enemies within 2 tiles, best a hero who gains most from Haste."
+    }
+  ]
+}

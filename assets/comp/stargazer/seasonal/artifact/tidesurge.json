@@ -1,0 +1,11 @@
+{
+  "id": 8,
+  "name": "tidesurge",
+  "season": 8,
+  "stats": {
+    "atk": 17.1,
+    "hp": 29.3,
+    "haste": 7
+  },
+  "tags": ["temp-buff"]
+}

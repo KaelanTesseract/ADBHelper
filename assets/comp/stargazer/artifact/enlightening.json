@@ -1,0 +1,18 @@
+{
+  "id": 3,
+  "name": "enlightening",
+  "season": 0,
+  "stats": {
+    "atk-spd": 7.2,
+    "hp": 11.4
+  },
+  "tags": ["temp-buff"],
+  "rules": [
+    {
+      "team": "ally",
+      "goal": { "target": "damage" },
+      "weight": "aim",
+      "note": "Enlightening speeds up the rearmost allied hero's attacks, best a damage dealer."
+    }
+  ]
+}
