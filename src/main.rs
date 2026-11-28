@@ -68,6 +68,7 @@ fn main() -> ExitCode {
                 viewport: eframe::egui::ViewportBuilder::default()
                     .with_inner_size([1120.0, 820.0])
                     .with_min_inner_size([900.0, 650.0])
+                    .with_resizable(true)
                     .with_icon(app_icon())
                     .with_decorations(false),
                 ..Default::default()

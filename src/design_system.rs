@@ -12,6 +12,10 @@ impl ColorTokens {
     pub const BG_INSET: egui::Color32 = egui::Color32::from_rgb(13, 13, 13);
     pub const BG_ACTIVE: egui::Color32 = egui::Color32::from_rgb(20, 35, 40);
     pub const BORDER: egui::Color32 = egui::Color32::from_rgb(42, 42, 49);
+    /// Buttons and other controls at rest and under the pointer.
+    pub const BG_CONTROL: egui::Color32 = egui::Color32::from_rgb(40, 42, 52);
+    pub const BG_CONTROL_HOVER: egui::Color32 = egui::Color32::from_rgb(52, 56, 70);
+    pub const BORDER_CONTROL: egui::Color32 = egui::Color32::from_rgb(74, 78, 94);
     pub const VIEWPORT_GRID: egui::Color32 = egui::Color32::from_rgb(51, 51, 51);
     pub const GROUND_AXIS: egui::Color32 = egui::Color32::from_rgb(56, 115, 59);
     pub const TEXT_PRIMARY: egui::Color32 = egui::Color32::from_rgb(236, 236, 241);
@@ -108,17 +112,19 @@ pub fn apply_theme(context: &egui::Context) {
         widgets.noninteractive.bg_fill = ColorTokens::BG_PANEL;
         widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, ColorTokens::BORDER);
         widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, ColorTokens::TEXT_SECONDARY);
-        widgets.inactive.bg_fill = egui::Color32::TRANSPARENT;
-        widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
-        widgets.inactive.bg_stroke = egui::Stroke::NONE;
-        widgets.inactive.fg_stroke = egui::Stroke::new(1.5, ColorTokens::TEXT_SECONDARY);
-        widgets.hovered.bg_fill = ColorTokens::BG_FIELD;
-        widgets.hovered.weak_bg_fill = ColorTokens::BG_FIELD;
-        widgets.hovered.bg_stroke = egui::Stroke::NONE;
+        // Buttons and other controls show a filled, outlined surface at rest,
+        // so they read as something to click.
+        widgets.inactive.bg_fill = ColorTokens::BG_CONTROL;
+        widgets.inactive.weak_bg_fill = ColorTokens::BG_CONTROL;
+        widgets.inactive.bg_stroke = egui::Stroke::new(1.0, ColorTokens::BORDER_CONTROL);
+        widgets.inactive.fg_stroke = egui::Stroke::new(1.5, ColorTokens::TEXT_PRIMARY);
+        widgets.hovered.bg_fill = ColorTokens::BG_CONTROL_HOVER;
+        widgets.hovered.weak_bg_fill = ColorTokens::BG_CONTROL_HOVER;
+        widgets.hovered.bg_stroke = egui::Stroke::new(1.0, ColorTokens::ACCENT_PRIMARY);
         widgets.hovered.fg_stroke = egui::Stroke::new(1.5, ColorTokens::TEXT_PRIMARY);
         widgets.active.bg_fill = ColorTokens::BG_ACTIVE;
         widgets.active.weak_bg_fill = ColorTokens::BG_ACTIVE;
-        widgets.active.bg_stroke = egui::Stroke::NONE;
+        widgets.active.bg_stroke = egui::Stroke::new(1.0, ColorTokens::ACCENT_PRIMARY);
         widgets.active.fg_stroke = egui::Stroke::new(1.5, ColorTokens::TEXT_PRIMARY);
         widgets.open = widgets.active;
         for visual in [

@@ -537,6 +537,55 @@ impl PlayerApp {
 
 const MUTED: egui::Color32 = design_system::ColorTokens::TEXT_SECONDARY;
 
+/// How close to the window edge the pointer resizes the window.
+const RESIZE_EDGE: f32 = 6.0;
+
+/// The direction the window is resized in when the pointer is at `pointer`
+/// in a window of `size`; `None` away from the edges.
+fn resize_direction(pointer: egui::Pos2, size: egui::Vec2) -> Option<egui::ResizeDirection> {
+    use egui::ResizeDirection as Direction;
+    let left = pointer.x <= RESIZE_EDGE;
+    let right = pointer.x >= size.x - RESIZE_EDGE;
+    let top = pointer.y <= RESIZE_EDGE;
+    let bottom = pointer.y >= size.y - RESIZE_EDGE;
+    Some(match (left, right, top, bottom) {
+        (true, _, true, _) => Direction::NorthWest,
+        (_, true, true, _) => Direction::NorthEast,
+        (true, _, _, true) => Direction::SouthWest,
+        (_, true, _, true) => Direction::SouthEast,
+        (true, ..) => Direction::West,
+        (_, true, ..) => Direction::East,
+        (_, _, true, _) => Direction::North,
+        (_, _, _, true) => Direction::South,
+        _ => return None,
+    })
+}
+
+/// The window has no system frame, so its edges and corners resize it
+/// here: the pointer shows the resize arrows and a press starts resizing.
+fn resize_at_edges(context: &egui::Context) {
+    if context.input(|input| input.viewport().maximized.unwrap_or(false)) {
+        return;
+    }
+    let size = context.content_rect().size();
+    let Some(direction) = context
+        .input(|input| input.pointer.hover_pos())
+        .and_then(|pointer| resize_direction(pointer, size))
+    else {
+        return;
+    };
+    use egui::ResizeDirection as Direction;
+    context.set_cursor_icon(match direction {
+        Direction::North | Direction::South => egui::CursorIcon::ResizeVertical,
+        Direction::East | Direction::West => egui::CursorIcon::ResizeHorizontal,
+        Direction::NorthWest | Direction::SouthEast => egui::CursorIcon::ResizeNwSe,
+        Direction::NorthEast | Direction::SouthWest => egui::CursorIcon::ResizeNeSw,
+    });
+    if context.input(|input| input.pointer.primary_pressed()) {
+        context.send_viewport_cmd(egui::ViewportCommand::BeginResize(direction));
+    }
+}
+
 impl eframe::App for PlayerApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         ui.painter()
@@ -545,6 +594,7 @@ impl eframe::App for PlayerApp {
             .inner_margin(egui::Margin::same(GeometryTokens::APP_INSET))
             .show(ui, |ui| {
                 let context = ui.ctx().clone();
+                resize_at_edges(&context);
                 self.receive_events(&context);
                 self.save_settings_if_changed();
                 if self.close_for_update {
@@ -779,5 +829,23 @@ mod adb_report_tests {
             report[1].contains("16384") && !report[1].contains("7555"),
             "{report:?}"
         );
+    }
+}
+
+#[cfg(test)]
+mod resize_tests {
+    use super::*;
+
+    #[test]
+    fn edges_and_corners_resize_the_window() {
+        let size = egui::vec2(1000.0, 700.0);
+        let at = |x, y| resize_direction(egui::pos2(x, y), size);
+        assert_eq!(at(500.0, 350.0), None);
+        assert_eq!(at(2.0, 350.0), Some(egui::ResizeDirection::West));
+        assert_eq!(at(998.0, 350.0), Some(egui::ResizeDirection::East));
+        assert_eq!(at(500.0, 1.0), Some(egui::ResizeDirection::North));
+        assert_eq!(at(500.0, 698.0), Some(egui::ResizeDirection::South));
+        assert_eq!(at(1.0, 1.0), Some(egui::ResizeDirection::NorthWest));
+        assert_eq!(at(999.0, 699.0), Some(egui::ResizeDirection::SouthEast));
     }
 }
