@@ -5,6 +5,13 @@
 
 pub mod board;
 pub mod data;
+pub mod team;
 
 #[allow(unused_imports)]
 pub use board::{Board, Brush, Side, Tile, TileKind};
+
+#[allow(unused_imports)]
+pub use team::{
+    Comp, PlaceError, Placed, PlayerStyle, Team, UnitId, ViewOptions, MAX_HEROES_PER_SIDE,
+    TEAM_NAMES,
+};
