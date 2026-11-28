@@ -1,0 +1,35 @@
+{
+  "artifacts": {
+    "awakening": "1nZggXJjw6VvX4LMj-niBsFzD893hQda_",
+    "blazing": "1bC7cE5MoD7vgJA9gKxcA5hy4dm4En9h6",
+    "confining": "1jI3P6hxqV6tBdQdzpnDbiQ2gqryAL9sC",
+    "enlightening": "1M-2UBQXCHSouUvmlqtPXIKAtx7B28wAG",
+    "ironwall": "1WNDIYKoE3EN3uSuljKRDnRXN_jnhpGEE",
+    "starshard": "1MfkuAgw_OMaIgHzhnuLrFkAUu0jDeKZU"
+  },
+  "units": {
+    "zanie-turret": "1NOVCx_UY_AE79v_dWgGWX9RGc9525RpN"
+  },
+  "missing": {
+    "bladestorm": "Saison 8 nicht im Drive (Saison-Ordner nur ep3, ep4, ep6; Saison-8-Rahmen passt zu keinem)",
+    "bladesummon": "Saison 8 nicht im Drive (Saison-Ordner nur ep3, ep4, ep6; Saison-8-Rahmen passt zu keinem)",
+    "candleflame": "Saison 8 nicht im Drive (Saison-Ordner nur ep3, ep4, ep6; Saison-8-Rahmen passt zu keinem)",
+    "coreforge": "Saison 8 nicht im Drive (Saison-Ordner nur ep3, ep4, ep6; Saison-8-Rahmen passt zu keinem)",
+    "healwind": "Saison 8 nicht im Drive (Saison-Ordner nur ep3, ep4, ep6; Saison-8-Rahmen passt zu keinem)",
+    "hurricane": "Saison 8 nicht im Drive (Saison-Ordner nur ep3, ep4, ep6; Saison-8-Rahmen passt zu keinem)",
+    "meteorfall": "Saison 8 nicht im Drive (Saison-Ordner nur ep3, ep4, ep6; Saison-8-Rahmen passt zu keinem)",
+    "soulbound": "Saison 8 nicht im Drive (Saison-Ordner nur ep3, ep4, ep6; Saison-8-Rahmen passt zu keinem)",
+    "soulshock": "Saison 8 nicht im Drive (Saison-Ordner nur ep3, ep4, ep6; Saison-8-Rahmen passt zu keinem)",
+    "synergy": "Saison 8 nicht im Drive (Saison-Ordner nur ep3, ep4, ep6; Saison-8-Rahmen passt zu keinem)",
+    "thundermight": "Saison 8 nicht im Drive (Saison-Ordner nur ep3, ep4, ep6; Saison-8-Rahmen passt zu keinem)",
+    "tidesurge": "Saison 8 nicht im Drive (Saison-Ordner nur ep3, ep4, ep6; Saison-8-Rahmen passt zu keinem)",
+    "crystal-beetle": "Saison-8-Phantimal nicht im Drive (Heroes/Season Phantimals hat nur EP5 und EP6, keines passt)",
+    "gervan": "Saison-8-Phantimal nicht im Drive (Heroes/Season Phantimals hat nur EP5 und EP6, keines passt)",
+    "plague-creeper": "Saison-8-Phantimal nicht im Drive (Heroes/Season Phantimals hat nur EP5 und EP6, keines passt)",
+    "seralyth": "Saison-8-Phantimal nicht im Drive (Heroes/Season Phantimals hat nur EP5 und EP6, keines passt)",
+    "wedge-of-matter": "Saison-8-Phantimal nicht im Drive (Heroes/Season Phantimals hat nur EP5 und EP6, keines passt)",
+    "phraesto-clone": "Heroes/Hypogean/Phraesto hat nur Heldenbilder, kein Bild des Klons",
+    "elijah": "Heroes/Celestial/Elijah & Lailah hat nur gemeinsame Bilder, keines von Elijah allein",
+    "lailah": "Heroes/Celestial/Elijah & Lailah hat nur gemeinsame Bilder, keines von Lailah allein"
+  }
+}

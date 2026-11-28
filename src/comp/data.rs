@@ -502,4 +502,56 @@ mod tests {
         let beetle = units.iter().find(|u| u.key == "crystal-beetle").unwrap();
         assert_eq!(beetle.name, "Crystal Beetle");
     }
+
+    #[derive(Deserialize)]
+    struct UgcFiles {
+        artifacts: std::collections::BTreeMap<String, String>,
+        units: std::collections::BTreeMap<String, String>,
+        missing: std::collections::BTreeMap<String, String>,
+    }
+
+    #[test]
+    fn ugc_files_name_only_known_artifacts_and_units() {
+        let files: UgcFiles =
+            serde_json::from_str(include_str!("../../assets/comp/ugc-files.json")).unwrap();
+        let artifact_keys: HashSet<&str> = artifacts().iter().map(|a| a.key.as_str()).collect();
+        let unit_keys: HashSet<&str> = special_units().iter().map(|u| u.key.as_str()).collect();
+        for key in files.artifacts.keys() {
+            assert!(
+                artifact_keys.contains(key.as_str()),
+                "unknown artifact {key}"
+            );
+        }
+        for key in files.units.keys() {
+            assert!(unit_keys.contains(key.as_str()), "unknown unit {key}");
+        }
+        for (key, reason) in &files.missing {
+            assert!(
+                artifact_keys.contains(key.as_str()) || unit_keys.contains(key.as_str()),
+                "unknown missing key {key}"
+            );
+            assert!(
+                !files.artifacts.contains_key(key) && !files.units.contains_key(key),
+                "{key} is both mapped and missing"
+            );
+            assert!(!reason.trim().is_empty(), "{key} has no reason");
+        }
+        for key in artifact_keys.iter().chain(unit_keys.iter()) {
+            assert!(
+                files.artifacts.contains_key(*key)
+                    || files.units.contains_key(*key)
+                    || files.missing.contains_key(*key),
+                "{key} is neither mapped nor listed as missing"
+            );
+        }
+        for id in files.artifacts.values().chain(files.units.values()) {
+            assert!(
+                id.len() >= 25
+                    && id
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'),
+                "bad drive id {id}"
+            );
+        }
+    }
 }
