@@ -5,6 +5,7 @@
 
 pub mod board;
 pub mod data;
+pub mod store;
 pub mod team;
 
 #[allow(unused_imports)]

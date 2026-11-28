@@ -198,10 +198,10 @@ pub struct ViewOptions {
 impl Default for ViewOptions {
     fn default() -> Self {
         Self {
-            grid: true,
-            enemy: true,
-            numbers: false,
-            empty_artifacts: false,
+            grid: false,
+            enemy: false,
+            numbers: true,
+            empty_artifacts: true,
             hide_logo: false,
             inverted: false,
             check_all_duplicates: false,
