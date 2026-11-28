@@ -752,7 +752,7 @@ impl CompBuilder {
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
-            .default_width(380.0)
+            .default_width(560.0)
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .show(context, |ui| {
                 match &unit {
@@ -762,7 +762,7 @@ impl CompBuilder {
                             ui.label(tr!("comp-skills-none"));
                         }
                         egui::ScrollArea::vertical()
-                            .max_height(440.0)
+                            .max_height(600.0)
                             .show(ui, |ui| {
                                 for skill in skills {
                                     show_skill(ui, skill);
@@ -845,49 +845,167 @@ impl PlayerApp {
 /// One skill: slot and name, cooldowns and unlock, its text, then every
 /// level with its unlock.
 fn show_skill(ui: &mut egui::Ui, skill: &Skill) {
-    ui.label(
-        egui::RichText::new(skill_title(&skill.name, &slot_label(&skill.slot)))
-            .strong()
-            .color(ColorTokens::TEXT_PRIMARY),
-    );
-    let mut facts = Vec::new();
-    if let Some(seconds) = skill.cooldown_s {
-        facts.push(tr!("comp-skill-cooldown", seconds = seconds));
-    }
-    if let Some(seconds) = skill.initial_cooldown_s {
-        facts.push(tr!("comp-skill-initial-cooldown", seconds = seconds));
-    }
-    if let Some(energy) = skill.energy {
-        facts.push(tr!("comp-skill-energy", energy = energy));
-    }
-    if let Some(unlock) = &skill.unlock {
-        facts.push(unlock_label(unlock));
-    }
-    if !facts.is_empty() {
-        ui.label(egui::RichText::new(facts.join("  |  ")).color(ColorTokens::TEXT_SECONDARY));
-    }
-    if !skill.text.is_empty() {
-        ui.label(skill.text.as_str());
-    }
-    for level in &skill.levels {
-        if level.text.is_empty() {
-            continue;
-        }
-        let mut head = tr!("comp-skill-level", level = level.level);
-        if let Some(unlock) = &level.unlock {
-            head = format!("{head} | {}", unlock_label(unlock));
-        }
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            ui.label(
-                egui::RichText::new(format!("{head}: "))
-                    .strong()
-                    .color(ColorTokens::TEXT_SECONDARY),
-            );
-            ui.label(level.text.as_str());
+    let slot = slot_label(&skill.slot);
+    egui::Frame::new()
+        .fill(ColorTokens::BG_FIELD)
+        .stroke(egui::Stroke::new(1.0, ColorTokens::BORDER))
+        .corner_radius(egui::CornerRadius::same(6))
+        .inner_margin(egui::Margin::same(10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                badge(ui, &slot, slot_color(&skill.slot), true);
+                if !skill.name.trim().is_empty() {
+                    ui.label(
+                        egui::RichText::new(skill.name.trim())
+                            .strong()
+                            .size(15.0)
+                            .color(ColorTokens::TEXT_PRIMARY),
+                    );
+                }
+            });
+            let mut facts: Vec<String> = Vec::new();
+            if let Some(seconds) = skill.cooldown_s {
+                facts.push(tr!("comp-skill-cooldown", seconds = seconds).to_string());
+            }
+            if let Some(seconds) = skill.initial_cooldown_s {
+                facts.push(tr!("comp-skill-initial-cooldown", seconds = seconds).to_string());
+            }
+            if let Some(energy) = skill.energy {
+                facts.push(tr!("comp-skill-energy", energy = energy).to_string());
+            }
+            if let Some(unlock) = &skill.unlock {
+                facts.push(unlock_label(unlock).to_string());
+            }
+            if !facts.is_empty() {
+                ui.add_space(SpaceTokens::XS);
+                ui.horizontal_wrapped(|ui| {
+                    for fact in &facts {
+                        badge(ui, fact, ColorTokens::BORDER_CONTROL, false);
+                    }
+                });
+            }
+            if !skill.text.is_empty() {
+                ui.add_space(SpaceTokens::SM);
+                ui.label(highlighted(&skill.text, ColorTokens::TEXT_PRIMARY));
+            }
+            let levels: Vec<_> = skill
+                .levels
+                .iter()
+                .filter(|level| !level.text.is_empty())
+                .collect();
+            if !levels.is_empty() {
+                ui.add_space(SpaceTokens::SM);
+                ui.separator();
+                for level in levels {
+                    ui.add_space(SpaceTokens::XS);
+                    ui.horizontal_top(|ui| {
+                        badge(
+                            ui,
+                            &tr!("comp-skill-level-short", level = level.level).to_string(),
+                            slot_color(&skill.slot).gamma_multiply(0.6),
+                            false,
+                        );
+                        ui.vertical(|ui| {
+                            if let Some(unlock) = &level.unlock {
+                                ui.label(
+                                    egui::RichText::new(unlock_label(unlock).to_string())
+                                        .small()
+                                        .color(ColorTokens::TEXT_SECONDARY),
+                                );
+                            }
+                            ui.label(highlighted(&level.text, ColorTokens::TEXT_SECONDARY));
+                        });
+                    });
+                }
+            }
         });
-    }
     ui.add_space(SpaceTokens::SM);
+}
+
+/// A small rounded label in `fill`.
+fn badge(ui: &mut egui::Ui, text: &str, fill: egui::Color32, strong: bool) {
+    let mut label = egui::RichText::new(text)
+        .size(12.0)
+        .color(egui::Color32::WHITE);
+    if strong {
+        label = label.strong();
+    }
+    egui::Frame::new()
+        .fill(fill)
+        .corner_radius(egui::CornerRadius::same(4))
+        .inner_margin(egui::Margin::symmetric(6, 2))
+        .show(ui, |ui| ui.label(label));
+}
+
+/// Colour of a skill slot's badge.
+fn slot_color(slot: &str) -> egui::Color32 {
+    match slot {
+        "ult" => egui::Color32::from_rgb(196, 150, 40),
+        "s1" | "s2" | "s3" => egui::Color32::from_rgb(60, 110, 190),
+        "focus" => egui::Color32::from_rgb(40, 140, 125),
+        "ex" => egui::Color32::from_rgb(135, 80, 190),
+        "enhance" => egui::Color32::from_rgb(200, 105, 45),
+        "season" => egui::Color32::from_rgb(80, 150, 70),
+        _ => egui::Color32::from_rgb(90, 95, 110),
+    }
+}
+
+/// True where a number starts: a digit not glued to a word ("Lv2").
+fn number_starts(chars: &[char], i: usize) -> bool {
+    chars[i].is_ascii_digit() && (i == 0 || !chars[i - 1].is_alphanumeric())
+}
+
+/// Splits a skill text into plain parts and numbers ("280%", "2s", "1.5"),
+/// so numbers can stand out.
+fn number_parts(text: &str) -> Vec<(String, bool)> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut parts: Vec<(String, bool)> = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let mut j = i;
+        if number_starts(&chars, i) {
+            while j < chars.len()
+                && (chars[j].is_ascii_digit()
+                    || (chars[j] == '.' && j + 1 < chars.len() && chars[j + 1].is_ascii_digit()))
+            {
+                j += 1;
+            }
+            let unit_follows = j < chars.len()
+                && (chars[j] == '%'
+                    || (chars[j] == 's'
+                        && (j + 1 == chars.len() || !chars[j + 1].is_alphanumeric())));
+            if unit_follows {
+                j += 1;
+            }
+            parts.push((chars[i..j].iter().collect(), true));
+        } else {
+            while j < chars.len() && !number_starts(&chars, j) {
+                j += 1;
+            }
+            parts.push((chars[i..j].iter().collect(), false));
+        }
+        i = j;
+    }
+    parts
+}
+
+/// The text with its numbers in gold.
+fn highlighted(text: &str, color: egui::Color32) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    for (part, number) in number_parts(text) {
+        let format = egui::TextFormat {
+            font_id: egui::FontId::proportional(13.0),
+            color: if number {
+                egui::Color32::from_rgb(232, 196, 96)
+            } else {
+                color
+            },
+            ..Default::default()
+        };
+        job.append(&part, 0.0, format);
+    }
+    job
 }
 
 /// The translated slot name ("ULT", "S1", "Focus"); an unknown slot as
@@ -903,15 +1021,6 @@ fn slot_label(slot: &str) -> String {
         "ex" => tr!("comp-skill-slot-ex").to_owned(),
         "enhance" => tr!("comp-skill-slot-enhance").to_owned(),
         other => other.to_uppercase(),
-    }
-}
-
-/// "ULT · Name", or only the slot when the name is unknown.
-fn skill_title(name: &str, slot: &str) -> String {
-    if name.trim().is_empty() {
-        slot.to_owned()
-    } else {
-        tr!("comp-skill-title", slot = slot, name = name.trim())
     }
 }
 
@@ -934,9 +1043,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn numbers_stand_out_in_skill_texts() {
+        let parts = number_parts("dealing 280% ATK damage for 2s, 3 times, Lv2");
+        let numbers: Vec<&str> = parts
+            .iter()
+            .filter(|(_, number)| *number)
+            .map(|(text, _)| text.as_str())
+            .collect();
+        assert_eq!(numbers, ["280%", "2s", "3"]);
+        let whole: String = parts.iter().map(|(text, _)| text.as_str()).collect();
+        assert_eq!(whole, "dealing 280% ATK damage for 2s, 3 times, Lv2");
+    }
+
+    #[test]
     fn skill_texts_say_things_once() {
-        assert_eq!(skill_title("", "ULT"), "ULT");
-        assert!(skill_title("Soul Plunder", "S1").contains("Soul Plunder"));
         assert_eq!(slot_label("game3"), "GAME3");
         assert_eq!(unlock_condition("Unlocks at Level 11"), "Level 11");
         assert_eq!(unlock_condition("Legendary+"), "Legendary+");
