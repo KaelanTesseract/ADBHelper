@@ -56,7 +56,7 @@ Community Data License Agreement - Permissive 2.0:
 The installer brings the pictures in `assets` next to `ADBHelper.exe`; the same
 files are published as the signed release file `ADBHelper-Assets.tar`, which
 every in-app update (and a copy without the installer, once) unpacks to
-`%APPDATA%\ADBHelperssets`. The app never downloads pictures from their
+`%APPDATA%\ADBHelper\assets`. The app never downloads pictures from their
 sources; only the release build does.
 
 - Artifact and unit pictures come from the official "AFK Journey UGC Asset
