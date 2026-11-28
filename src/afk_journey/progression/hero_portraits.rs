@@ -24,7 +24,6 @@ pub fn faction_icon(faction: &str) -> Option<PathBuf> {
 }
 
 /// The stored symbol of a class ("Mage").
-#[allow(dead_code)] // Shown by the Comp Builder.
 pub fn class_icon(class: &str) -> Option<PathBuf> {
     crate::assets::find(&format!("classes/{}.png", ascii_key(class)))
 }

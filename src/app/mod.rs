@@ -2,6 +2,8 @@
 //! Pages and dialogs live in the submodules.
 
 mod action_settings;
+mod comp_builder;
+mod comp_builder_board;
 mod daily_editor;
 mod dashboard;
 mod fishing_warning;
@@ -73,6 +75,7 @@ enum ArtworkState {
 enum Page {
     Automations,
     HeroBox,
+    CompBuilder,
     Settings,
 }
 
@@ -205,6 +208,7 @@ pub struct PlayerApp {
     hero_db_updated: Option<String>,
     hero_db_folder_error: Option<String>,
     hero_box: hero_box::HeroBox,
+    comp_builder: comp_builder::CompBuilder,
     scan_exports: Vec<(StageAction, std::path::PathBuf)>,
     active_action: Option<StageAction>,
     battle_options: [ActionBattleOptions; 6],
@@ -308,6 +312,7 @@ impl PlayerApp {
             hero_db_updated: hero_db_updated(),
             hero_db_folder_error: None,
             hero_box: hero_box::HeroBox::default(),
+            comp_builder: comp_builder::CompBuilder::default(),
             scan_exports: Vec::new(),
             active_action: None,
             battle_options: [ActionBattleOptions::default(); 6],
@@ -662,6 +667,17 @@ impl eframe::App for PlayerApp {
                             }
                             if nav_tab(
                                 ui,
+                                self.page == Page::CompBuilder,
+                                "Comp Builder",
+                                GeometryTokens::NAV_SETTINGS_WIDTH,
+                            ) {
+                                if self.page != Page::CompBuilder {
+                                    self.comp_builder.reload_units();
+                                }
+                                self.page = Page::CompBuilder;
+                            }
+                            if nav_tab(
+                                ui,
                                 self.page == Page::Settings,
                                 tr!("app-settings"),
                                 GeometryTokens::NAV_SETTINGS_WIDTH,
@@ -741,6 +757,7 @@ impl eframe::App for PlayerApp {
                         match self.page {
                             Page::Automations => self.show_dashboard(ui, remaining_height),
                             Page::HeroBox => self.show_hero_box(ui),
+                            Page::CompBuilder => self.show_comp_builder(ui),
                             Page::Settings => self.show_settings(ui),
                         }
                     });

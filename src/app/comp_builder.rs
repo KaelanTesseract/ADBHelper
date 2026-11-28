@@ -1,0 +1,812 @@
+//! The Comp Builder tab: fifteen arena teams on their hex boards, the unit
+//! list on the right and the tools on the left (Task 10 fills those).
+
+use super::*;
+use crate::afk_journey::progression::hero_db::{HeroDatabase, HeroRecord};
+use crate::afk_journey::progression::hero_portraits;
+use crate::comp::data::{maps, special_units};
+use crate::comp::{store, Brush, Comp, PlaceError, UnitId, MAX_HEROES_PER_SIDE, TEAM_NAMES};
+use crate::design_system::RadiusTokens;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+/// Width of the left tool column at 1920×1080.
+const LEFT_WIDTH: f32 = 260.0;
+/// Share of the width that the unit list on the right takes.
+const RIGHT_SHARE: f32 = 0.38;
+/// Circumradius of a hex in the unit list.
+const LIST_HEX: f32 = 34.0;
+/// Pictures are shrunk to this edge length; the hexes never draw larger.
+const TEXTURE_EDGE: u32 = 160;
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum LeftTab {
+    #[default]
+    Artifacts,
+    Tiles,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum UnitTab {
+    #[default]
+    Units,
+    Other,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum View {
+    #[default]
+    Formations,
+    Ascensions,
+}
+
+/// One unit of the list on the right.
+pub(super) struct UnitEntry {
+    pub(super) id: UnitId,
+    pub(super) name: String,
+    pub(super) faction: String,
+    pub(super) class: String,
+}
+
+/// The skill window of a unit; `tile` is set when it was opened on the board.
+pub(super) struct SkillWindow {
+    pub(super) unit: UnitId,
+    pub(super) tile: Option<u8>,
+}
+
+/// What is being dragged: a unit from the list or the unit on a board tile.
+#[derive(Clone)]
+pub(super) enum Drag {
+    Unit(UnitId),
+    Tile(u8),
+}
+
+#[derive(Default)]
+pub(super) struct CompBuilder {
+    pub(super) comp: Comp,
+    /// Index into `TEAM_NAMES`.
+    pub(super) team: usize,
+    pub(super) selected_unit: Option<UnitId>,
+    pub(super) selected_tile: Option<u8>,
+    /// Paint tool of the Tiles tab; `None` places units.
+    pub(super) brush: Option<Brush>,
+    pub(super) left_tab: LeftTab,
+    pub(super) unit_tab: UnitTab,
+    pub(super) faction: Option<String>,
+    pub(super) class: Option<String>,
+    pub(super) search: String,
+    /// Pictures by `unit_key`, `faction:<name>` and `class:<name>`. Filled
+    /// when the tab opens, never per frame.
+    pub(super) textures: HashMap<String, egui::TextureHandle>,
+    pub(super) message: Option<String>,
+    pub(super) view: View,
+    /// `comps.json` has been read.
+    loaded: bool,
+    /// The hero list is current; cleared when the tab is entered again.
+    units_loaded: bool,
+    /// Hero records by id, for names and the skill window.
+    pub(super) heroes: BTreeMap<String, HeroRecord>,
+    pub(super) units: Vec<UnitEntry>,
+    pub(super) others: Vec<UnitEntry>,
+    /// The comp as last written, so it is saved only after a change.
+    saved: Option<Comp>,
+    confirm_clear_all: bool,
+    pub(super) skill_window: Option<SkillWindow>,
+}
+
+/// Whether a unit fits the search text: name, faction or class contain it,
+/// ignoring case. An empty search fits every unit.
+fn unit_matches(search: &str, name: &str, faction: &str, class: &str) -> bool {
+    let search = search.trim().to_lowercase();
+    search.is_empty()
+        || [name, faction, class]
+            .iter()
+            .any(|field| field.to_lowercase().contains(&search))
+}
+
+/// Position of a faction in the game's order; other factions come last.
+fn faction_rank(faction: &str) -> usize {
+    hero_portraits::FACTIONS
+        .iter()
+        .position(|known| known.eq_ignore_ascii_case(faction))
+        .unwrap_or(hero_portraits::FACTIONS.len())
+}
+
+/// Sorted by faction in game order, then by name.
+fn sort_units(units: &mut [UnitEntry]) {
+    units.sort_by_key(|unit| (faction_rank(&unit.faction), unit.name.to_lowercase()));
+}
+
+/// Cache key of a unit's picture.
+pub(super) fn unit_key(unit: &UnitId) -> String {
+    match unit {
+        UnitId::Hero(id) => format!("hero:{id}"),
+        UnitId::Special(key) => format!("unit:{key}"),
+    }
+}
+
+/// Display name of a map, from its key.
+pub(super) fn map_name(key: &str) -> String {
+    let text = match key {
+        "arena1" => tr!("comp-map-arena1"),
+        "arena2" => tr!("comp-map-arena2"),
+        "arena3" => tr!("comp-map-arena3"),
+        "arena4" => tr!("comp-map-arena4"),
+        "arena5" => tr!("comp-map-arena5"),
+        "preset-as1" => tr!("comp-map-preset-as1"),
+        "preset-as2" => tr!("comp-map-preset-as2"),
+        "preset-as3" => tr!("comp-map-preset-as3"),
+        "preset-as4" => tr!("comp-map-preset-as4"),
+        "preset-sr1" => tr!("comp-map-preset-sr1"),
+        "preset-sr2" => tr!("comp-map-preset-sr2"),
+        "preset-sr3" => tr!("comp-map-preset-sr3"),
+        "preset-sr4" => tr!("comp-map-preset-sr4"),
+        "preset-sr5" => tr!("comp-map-preset-sr5"),
+        "preset-sr6" => tr!("comp-map-preset-sr6"),
+        "preset-sr7" => tr!("comp-map-preset-sr7"),
+        "preset-sr8" => tr!("comp-map-preset-sr8"),
+        "preset-sr9" => tr!("comp-map-preset-sr9"),
+        "preset-sr10" => tr!("comp-map-preset-sr10"),
+        "preset-sr11" => tr!("comp-map-preset-sr11"),
+        "preset-sr12" => tr!("comp-map-preset-sr12"),
+        "preset-sr13" => tr!("comp-map-preset-sr13"),
+        "custom" => tr!("comp-map-custom"),
+        "double-artifacts" => tr!("comp-map-double-artifacts"),
+        _ => {
+            return maps()
+                .iter()
+                .find(|map| map.key == key)
+                .map_or_else(|| key.to_owned(), |map| map.label.clone())
+        }
+    };
+    text.to_owned()
+}
+
+fn place_error_text(error: PlaceError) -> String {
+    match error {
+        PlaceError::NotASideTile => tr!("comp-error-not-a-side-tile").to_owned(),
+        PlaceError::SideFull => tr!("comp-error-side-full", max = MAX_HEROES_PER_SIDE),
+        PlaceError::AlreadyInTeam => tr!("comp-error-already-in-team").to_owned(),
+    }
+}
+
+fn texture(context: &egui::Context, key: &str, image: image::RgbaImage) -> egui::TextureHandle {
+    let image = if image.width().max(image.height()) > TEXTURE_EDGE {
+        image::imageops::thumbnail(&image, TEXTURE_EDGE, TEXTURE_EDGE)
+    } else {
+        image
+    };
+    let size = [image.width() as usize, image.height() as usize];
+    context.load_texture(
+        format!("comp-{key}"),
+        egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw()),
+        egui::TextureOptions::LINEAR,
+    )
+}
+
+fn open_picture(file: Option<std::path::PathBuf>) -> Option<image::RgbaImage> {
+    Some(image::open(file?).ok()?.to_rgba8())
+}
+
+impl CompBuilder {
+    /// Reads the hero list again the next time the tab is shown.
+    pub(super) fn reload_units(&mut self) {
+        self.units_loaded = false;
+    }
+
+    fn ensure_loaded(&mut self, context: &egui::Context) {
+        if !self.loaded {
+            let (comp, warning) = store::load();
+            self.comp = comp;
+            self.saved = Some(self.comp.clone());
+            self.message = warning.map(|warning| tr!("comp-load-warning", warning = warning));
+            self.loaded = true;
+        }
+        if !self.units_loaded {
+            self.load_units(context);
+            self.units_loaded = true;
+        }
+    }
+
+    fn load_units(&mut self, context: &egui::Context) {
+        let db = HeroDatabase::load_quietly();
+        self.units = db
+            .heroes
+            .iter()
+            .map(|(id, hero)| UnitEntry {
+                id: UnitId::Hero(id.clone()),
+                name: hero.name.clone(),
+                faction: hero.faction.clone(),
+                class: hero.class.clone(),
+            })
+            .collect();
+        sort_units(&mut self.units);
+        self.others = special_units()
+            .iter()
+            .map(|unit| UnitEntry {
+                id: UnitId::Special(unit.key.clone()),
+                name: unit.name.clone(),
+                faction: unit.faction.clone(),
+                class: unit.class.clone(),
+            })
+            .collect();
+        sort_units(&mut self.others);
+        for (id, hero) in &db.heroes {
+            let key = unit_key(&UnitId::Hero(id.clone()));
+            if self.textures.contains_key(&key) {
+                continue;
+            }
+            if let Some(image) = super::hero_box::portrait_image(hero) {
+                self.textures
+                    .insert(key.clone(), texture(context, &key, image));
+            }
+        }
+        for unit in special_units() {
+            let key = unit_key(&UnitId::Special(unit.key.clone()));
+            if self.textures.contains_key(&key) {
+                continue;
+            }
+            let file = crate::assets::find(&format!("comp/units/{}.png", unit.key));
+            if let Some(image) = open_picture(file) {
+                self.textures
+                    .insert(key.clone(), texture(context, &key, image));
+            }
+        }
+        let classes: BTreeSet<&str> = self
+            .units
+            .iter()
+            .chain(&self.others)
+            .map(|unit| unit.class.as_str())
+            .collect();
+        let icons = hero_portraits::FACTIONS
+            .iter()
+            .map(|faction| {
+                (
+                    format!("faction:{faction}"),
+                    hero_portraits::faction_icon(faction),
+                )
+            })
+            .chain(
+                classes
+                    .into_iter()
+                    .map(|class| (format!("class:{class}"), hero_portraits::class_icon(class))),
+            );
+        for (key, file) in icons {
+            if self.textures.contains_key(&key) {
+                continue;
+            }
+            if let Some(image) = open_picture(file) {
+                self.textures
+                    .insert(key.clone(), texture(context, &key, image));
+            }
+        }
+        self.heroes = db.heroes;
+    }
+
+    /// Writes `comps.json` when the comp changed since the last write.
+    fn save_if_changed(&mut self) {
+        if !self.loaded || self.saved.as_ref() == Some(&self.comp) {
+            return;
+        }
+        if let Err(error) = store::save(&self.comp) {
+            self.message = Some(tr!("comp-save-failed", error = error));
+        }
+        self.saved = Some(self.comp.clone());
+    }
+
+    pub(super) fn unit_name(&self, unit: &UnitId) -> String {
+        match unit {
+            UnitId::Hero(id) => self
+                .heroes
+                .get(id)
+                .map_or_else(|| id.clone(), |hero| hero.name.clone()),
+            UnitId::Special(key) => special_units()
+                .iter()
+                .find(|special| &special.key == key)
+                .map_or_else(|| key.clone(), |special| special.name.clone()),
+        }
+    }
+
+    /// Shows a rule break as a message, clears it after a success.
+    pub(super) fn report(&mut self, result: Result<(), PlaceError>) {
+        self.message = result.err().map(place_error_text);
+    }
+
+    pub(super) fn place(&mut self, tile: u8, unit: UnitId) {
+        let result = self.comp.teams[self.team].place(tile, unit);
+        self.report(result);
+    }
+
+    /// A unit in the list was clicked: placed on the chosen tile, else chosen.
+    fn click_unit(&mut self, unit: UnitId) {
+        if let Some(tile) = self.selected_tile.take() {
+            self.selected_unit = None;
+            self.place(tile, unit);
+        } else if self.selected_unit.as_ref() == Some(&unit) {
+            self.selected_unit = None;
+        } else {
+            self.selected_unit = Some(unit);
+        }
+    }
+
+    /// A board tile was clicked: painted with the tool, given the chosen
+    /// unit, or chosen for the next unit.
+    pub(super) fn click_tile(&mut self, tile: u8) {
+        if let Some(brush) = self.brush {
+            self.comp.teams[self.team].paint(tile, brush);
+            return;
+        }
+        if let Some(unit) = self.selected_unit.take() {
+            self.place(tile, unit);
+        } else if self.selected_tile == Some(tile) {
+            self.selected_tile = None;
+        } else if self.comp.teams[self.team].board.side(tile).is_some() {
+            self.selected_tile = Some(tile);
+        } else {
+            self.selected_tile = None;
+        }
+    }
+
+    fn header(&mut self, ui: &mut egui::Ui) {
+        let any_units = self.comp.teams.iter().any(|team| !team.units.is_empty());
+        if !any_units {
+            self.view = View::Formations;
+        }
+        ui.horizontal(|ui| {
+            if ui
+                .add(egui::Button::selectable(
+                    self.view == View::Formations,
+                    tr!("comp-view-formations"),
+                ))
+                .clicked()
+            {
+                self.view = View::Formations;
+            }
+            if ui
+                .add_enabled(
+                    any_units,
+                    egui::Button::selectable(
+                        self.view == View::Ascensions,
+                        tr!("comp-view-ascensions"),
+                    ),
+                )
+                .on_disabled_hover_text(tr!("comp-view-ascensions-hint"))
+                .clicked()
+            {
+                self.view = View::Ascensions;
+            }
+            ui.separator();
+            ui.checkbox(
+                &mut self.comp.options.check_all_duplicates,
+                tr!("comp-check-duplicates"),
+            );
+            if ui.button(tr!("comp-clear-all-units")).clicked() {
+                self.confirm_clear_all = true;
+            }
+            if let Some(message) = &self.message {
+                ui.separator();
+                ui.label(egui::RichText::new(message.as_str()).color(ColorTokens::SELECTION));
+            }
+        });
+        ui.add_space(SpaceTokens::XS);
+        ui.horizontal_wrapped(|ui| {
+            for (index, name) in TEAM_NAMES.iter().enumerate() {
+                let filled = !self.comp.teams[index].units.is_empty();
+                let mut text = egui::RichText::new(*name);
+                if filled {
+                    text = text.color(ColorTokens::GLOW).strong();
+                }
+                let response = ui.add(
+                    egui::Button::selectable(self.team == index, text)
+                        .min_size(egui::vec2(52.0, SizeTokens::ROW)),
+                );
+                if filled {
+                    let dot = response.rect.right_top() + egui::vec2(-6.0, 6.0);
+                    ui.painter().circle_filled(dot, 2.5, ColorTokens::GLOW);
+                }
+                if response.clicked() && self.team != index {
+                    self.team = index;
+                    self.selected_tile = None;
+                }
+            }
+        });
+    }
+
+    fn confirm_clear_all(&mut self, context: &egui::Context) {
+        if !self.confirm_clear_all {
+            return;
+        }
+        let (mut clear, mut cancel) = (false, false);
+        let response = egui::Modal::new(egui::Id::unique("comp-clear-all-units"))
+            .frame(design_system::panel_frame())
+            .show(context, |ui| {
+                ui.set_width(420.0);
+                ui.label(tr!("comp-clear-all-units-question"));
+                ui.add_space(SpaceTokens::MD);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    clear = ui.button(tr!("comp-clear-all-units-yes")).clicked();
+                    cancel = ui.button(tr!("comp-cancel")).clicked();
+                });
+            });
+        if clear {
+            self.comp.clear_all_units();
+            self.selected_tile = None;
+        }
+        if clear || cancel || response.should_close() {
+            self.confirm_clear_all = false;
+        }
+    }
+
+    /// The left tool column; Task 10 puts the tools in.
+    fn left_column(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            for (tab, label) in [
+                (LeftTab::Artifacts, tr!("comp-left-artifacts")),
+                (LeftTab::Tiles, tr!("comp-left-tiles")),
+            ] {
+                if ui
+                    .add(egui::Button::selectable(self.left_tab == tab, label))
+                    .clicked()
+                {
+                    self.left_tab = tab;
+                }
+            }
+        });
+    }
+
+    /// A clickable faction or class symbol; the name stands in for a
+    /// missing picture.
+    fn symbol(&self, ui: &mut egui::Ui, key: &str, label: &str, selected: bool) -> bool {
+        let size = egui::vec2(30.0, 30.0);
+        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+        let painter = ui.painter();
+        let (fill, stroke) = if selected {
+            (ColorTokens::BG_ACTIVE, ColorTokens::GLOW)
+        } else if response.hovered() {
+            (ColorTokens::BG_CONTROL_HOVER, ColorTokens::BORDER_CONTROL)
+        } else {
+            (ColorTokens::BG_CONTROL, ColorTokens::BORDER)
+        };
+        painter.rect(
+            rect,
+            RadiusTokens::SM,
+            fill,
+            egui::Stroke::new(1.0, stroke),
+            egui::StrokeKind::Inside,
+        );
+        match self.textures.get(key) {
+            Some(icon) => {
+                let tint = if selected || response.hovered() {
+                    egui::Color32::WHITE
+                } else {
+                    egui::Color32::from_gray(170)
+                };
+                painter.image(
+                    icon.id(),
+                    rect.shrink(4.0),
+                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                    tint,
+                );
+            }
+            None => {
+                let short: String = label.chars().take(2).collect();
+                painter.text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    short,
+                    egui::FontId::proportional(TypeTokens::VALUE),
+                    ColorTokens::TEXT_PRIMARY,
+                );
+            }
+        }
+        response.on_hover_text(label).clicked()
+    }
+
+    fn unit_column(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            for (tab, label) in [
+                (UnitTab::Units, tr!("comp-units")),
+                (UnitTab::Other, tr!("comp-other")),
+            ] {
+                if ui
+                    .add(egui::Button::selectable(self.unit_tab == tab, label))
+                    .clicked()
+                {
+                    self.unit_tab = tab;
+                }
+            }
+            ui.add_space(SpaceTokens::MD);
+            ui.add(
+                egui::TextEdit::singleline(&mut self.search)
+                    .hint_text(tr!("comp-search-hint"))
+                    .desired_width(ui.available_width()),
+            );
+        });
+        let list = match self.unit_tab {
+            UnitTab::Units => &self.units,
+            UnitTab::Other => &self.others,
+        };
+        let classes: BTreeSet<String> = list.iter().map(|unit| unit.class.clone()).collect();
+        let mut faction_click = None;
+        let mut class_click = None;
+        ui.horizontal_wrapped(|ui| {
+            for faction in hero_portraits::FACTIONS {
+                let selected = self.faction.as_deref() == Some(faction);
+                if self.symbol(ui, &format!("faction:{faction}"), faction, selected) {
+                    faction_click = Some(faction.to_owned());
+                }
+            }
+            ui.add_space(SpaceTokens::MD);
+            for class in classes.iter().filter(|class| !class.is_empty()) {
+                let selected = self.class.as_ref() == Some(class);
+                if self.symbol(ui, &format!("class:{class}"), class, selected) {
+                    class_click = Some(class.clone());
+                }
+            }
+        });
+        if let Some(faction) = faction_click {
+            self.faction = (self.faction.as_ref() != Some(&faction)).then_some(faction);
+        }
+        if let Some(class) = class_click {
+            self.class = (self.class.as_ref() != Some(&class)).then_some(class);
+        }
+        ui.add_space(SpaceTokens::SM);
+        let mut clicked = None;
+        let mut info = None;
+        egui::ScrollArea::vertical()
+            .id_salt("comp-unit-list")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                (clicked, info) = self.unit_grid(ui);
+            });
+        if let Some(unit) = clicked {
+            self.click_unit(unit);
+        }
+        if let Some(unit) = info {
+            self.skill_window = Some(SkillWindow { unit, tile: None });
+        }
+    }
+
+    /// The honeycomb of units; returns the unit clicked and the unit whose
+    /// skills were asked for.
+    fn unit_grid(&self, ui: &mut egui::Ui) -> (Option<UnitId>, Option<UnitId>) {
+        let list = match self.unit_tab {
+            UnitTab::Units => &self.units,
+            UnitTab::Other => &self.others,
+        };
+        let shown: Vec<&UnitEntry> = list
+            .iter()
+            .filter(|unit| self.faction.as_ref().is_none_or(|f| &unit.faction == f))
+            .filter(|unit| self.class.as_ref().is_none_or(|c| &unit.class == c))
+            .filter(|unit| unit_matches(&self.search, &unit.name, &unit.faction, &unit.class))
+            .collect();
+        if shown.is_empty() {
+            ui.label(tr!("comp-no-units"));
+            return (None, None);
+        }
+        let gap = 4.0;
+        let width = LIST_HEX * super::comp_builder_board::SQRT3 + gap;
+        let row_step = LIST_HEX * 1.5 + gap;
+        let columns = (((ui.available_width() - width / 2.0) / width).floor() as usize).max(1);
+        let rows = shown.len().div_ceil(columns);
+        let height = (rows.saturating_sub(1)) as f32 * row_step + LIST_HEX * 2.0 + gap;
+        let (area, _) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width(), height),
+            egui::Sense::hover(),
+        );
+        let team = &self.comp.teams[self.team];
+        let (mut clicked, mut info) = (None, None);
+        for (index, unit) in shown.into_iter().enumerate() {
+            let (row, column) = (index / columns, index % columns);
+            let shift = if row % 2 == 1 { width / 2.0 } else { 0.0 };
+            let center = area.min
+                + egui::vec2(
+                    width / 2.0 + column as f32 * width + shift,
+                    LIST_HEX + row as f32 * row_step,
+                );
+            let hit = egui::Rect::from_center_size(center, egui::vec2(width - gap, LIST_HEX * 1.5));
+            let key = unit_key(&unit.id);
+            let response =
+                ui.interact(hit, ui.scope_id().with(&key), egui::Sense::click_and_drag());
+            let dimmed = matches!(unit.id, UnitId::Hero(_))
+                && team.units.values().any(|placed| placed.unit == unit.id);
+            let ring = if self.selected_unit.as_ref() == Some(&unit.id) {
+                Some(ColorTokens::SELECTION)
+            } else if response.hovered() {
+                Some(ColorTokens::GLOW)
+            } else {
+                None
+            };
+            super::comp_builder_board::paint_unit(
+                ui.painter(),
+                center,
+                LIST_HEX - gap / 2.0,
+                self.textures.get(&key),
+                &unit.name,
+                dimmed,
+            );
+            if let Some(color) = ring {
+                super::comp_builder_board::paint_hex(
+                    ui.painter(),
+                    center,
+                    LIST_HEX - gap / 2.0,
+                    None,
+                    egui::Stroke::new(2.0, color),
+                );
+            }
+            response.dnd_set_drag_payload(Drag::Unit(unit.id.clone()));
+            let response =
+                response.on_hover_text(format!("{}\n{} / {}", unit.name, unit.faction, unit.class));
+            if response.clicked() {
+                clicked = Some(unit.id.clone());
+            }
+            if response.secondary_clicked() {
+                info = Some(unit.id.clone());
+            }
+        }
+        (clicked, info)
+    }
+
+    /// Skills of a unit from the hero database; on the board also "Remove".
+    fn skill_window(&mut self, context: &egui::Context) {
+        let Some(window) = &self.skill_window else {
+            return;
+        };
+        let (unit, tile) = (window.unit.clone(), window.tile);
+        let mut open = true;
+        let mut remove = false;
+        egui::Window::new(self.unit_name(&unit))
+            .id(egui::Id::unique("comp-skill-window"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .default_width(380.0)
+            .show(context, |ui| {
+                match &unit {
+                    UnitId::Hero(id) => {
+                        let skills = self.heroes.get(id).map_or(&[][..], |h| &h.skills[..]);
+                        if skills.is_empty() {
+                            ui.label(tr!("comp-skills-none"));
+                        }
+                        egui::ScrollArea::vertical()
+                            .max_height(440.0)
+                            .show(ui, |ui| {
+                                for skill in skills {
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "{} ({})",
+                                            skill.name,
+                                            skill.slot.to_uppercase()
+                                        ))
+                                        .strong()
+                                        .color(ColorTokens::TEXT_PRIMARY),
+                                    );
+                                    let mut facts = Vec::new();
+                                    if let Some(seconds) = skill.cooldown_s {
+                                        facts.push(tr!("comp-skill-cooldown", seconds = seconds));
+                                    }
+                                    if let Some(unlock) = &skill.unlock {
+                                        facts.push(tr!("comp-skill-unlock", unlock = unlock));
+                                    }
+                                    if !facts.is_empty() {
+                                        ui.label(
+                                            egui::RichText::new(facts.join("  |  "))
+                                                .color(ColorTokens::TEXT_SECONDARY),
+                                        );
+                                    }
+                                    if !skill.text.is_empty() {
+                                        ui.label(skill.text.as_str());
+                                    }
+                                    ui.add_space(SpaceTokens::SM);
+                                }
+                            });
+                    }
+                    UnitId::Special(_) => {
+                        ui.label(tr!("comp-skills-special"));
+                    }
+                }
+                if tile.is_some() {
+                    ui.separator();
+                    remove = ui.button(tr!("comp-remove")).clicked();
+                }
+            });
+        if let (true, Some(tile)) = (remove, tile) {
+            self.comp.teams[self.team].remove(tile);
+            open = false;
+        }
+        if !open {
+            self.skill_window = None;
+        }
+    }
+}
+
+/// A column of fixed width that fills the given height with a panel.
+fn column(ui: &mut egui::Ui, width: f32, height: f32, add: impl FnOnce(&mut egui::Ui)) {
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, height),
+        egui::Layout::top_down(egui::Align::Min),
+        |ui| {
+            ui.set_width(width);
+            design_system::panel_frame().show(ui, |ui| {
+                ui.set_min_size(ui.available_size());
+                add(ui);
+            });
+        },
+    );
+}
+
+impl PlayerApp {
+    pub(super) fn show_comp_builder(&mut self, ui: &mut egui::Ui) {
+        let builder = &mut self.comp_builder;
+        builder.ensure_loaded(ui.ctx());
+        builder.header(ui);
+        ui.add_space(SpaceTokens::SM);
+        let height = ui.available_height().max(200.0);
+        let total = ui.available_width();
+        let gap = SpaceTokens::LG;
+        let right = (total * RIGHT_SHARE).floor();
+        let middle = (total - LEFT_WIDTH - right - 2.0 * gap).max(200.0);
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            column(ui, LEFT_WIDTH, height, |ui| builder.left_column(ui));
+            column(ui, middle, height, |ui| match builder.view {
+                View::Formations => builder.show_board(ui),
+                View::Ascensions => {
+                    ui.heading(tr!("comp-view-ascensions"));
+                }
+            });
+            column(ui, right, height, |ui| builder.unit_column(ui));
+        });
+        builder.skill_window(ui.ctx());
+        builder.confirm_clear_all(ui.ctx());
+        builder.paint_drag(ui.ctx());
+        builder.save_if_changed();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn search_finds_name_faction_and_class() {
+        assert!(unit_matches("", "Thoran", "Graveborn", "Tank"));
+        assert!(unit_matches("  ", "Thoran", "Graveborn", "Tank"));
+        assert!(unit_matches("thor", "Thoran", "Graveborn", "Tank"));
+        assert!(unit_matches("GRAVE", "Thoran", "Graveborn", "Tank"));
+        assert!(unit_matches(" tank ", "Thoran", "Graveborn", "Tank"));
+        assert!(!unit_matches("mage", "Thoran", "Graveborn", "Tank"));
+        assert!(!unit_matches("lightbearer", "Thoran", "Graveborn", "Tank"));
+    }
+
+    #[test]
+    fn units_sort_by_faction_in_game_order_then_name() {
+        let unit = |name: &str, faction: &str| UnitEntry {
+            id: UnitId::Hero(name.to_lowercase()),
+            name: name.to_owned(),
+            faction: faction.to_owned(),
+            class: String::new(),
+        };
+        let mut units = vec![
+            unit("Zanie", "Unknown"),
+            unit("thoran", "Graveborn"),
+            unit("Vala", "Lightbearer"),
+            unit("Antandra", "Mauler"),
+            unit("Lucius", "Lightbearer"),
+            unit("Reinier", "Dimensional"),
+        ];
+        sort_units(&mut units);
+        let names: Vec<&str> = units.iter().map(|u| u.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["Lucius", "Vala", "Antandra", "thoran", "Reinier", "Zanie"]
+        );
+    }
+
+    #[test]
+    fn every_map_has_a_translated_name() {
+        for map in maps() {
+            assert_ne!(map_name(&map.key), map.key, "{}", map.key);
+            assert!(!map_name(&map.key).starts_with("comp-map"), "{}", map.key);
+        }
+    }
+}

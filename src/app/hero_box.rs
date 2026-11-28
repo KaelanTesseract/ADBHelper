@@ -170,7 +170,7 @@ fn faction_icons() -> std::collections::BTreeMap<String, image::RgbaImage> {
 }
 
 /// The downloaded portrait, else the hall card or profile cut from the scan.
-fn portrait_image(hero: &HeroRecord) -> Option<image::RgbaImage> {
+pub(super) fn portrait_image(hero: &HeroRecord) -> Option<image::RgbaImage> {
     let file = hero_portraits::web_portrait(&hero.name)
         .or_else(|| Some(portrait_folder().ok()?.join(hero.portrait.as_ref()?)))?;
     image::open(file).ok().map(|image| image.to_rgba8())

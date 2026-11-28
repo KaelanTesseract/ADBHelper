@@ -2,7 +2,8 @@
 //! side, and the ascension row. Drawn with the same raster routines as the
 //! Hero Box picture; hexes have soft edges.
 
-// The pictures are built ahead of the tabs that use them; drop this once they do.
+// The tab draws its board from `layout`; the pictures themselves are made
+// by the copy and save buttons (Task 10). Drop this once they are wired.
 #![allow(dead_code)]
 use crate::afk_journey::progression::hero_db::{is_supreme_plus, tier_badge};
 use crate::comp::data::{artifacts, grid};
@@ -237,16 +238,24 @@ fn name_in_hex(image: &mut RgbaImage, center: (f32, f32), apothem: f32, name: &s
 
 // ---------------------------------------------------------------- team
 
-enum Kind {
-    Tile { id: u8, tile: Tile },
-    Artifact { slot: Option<String> },
+pub(crate) enum Kind {
+    Tile {
+        id: u8,
+        tile: Tile,
+    },
+    /// `side` 0 is own, 1 the enemy; `index` the slot on that side.
+    Artifact {
+        side: usize,
+        index: usize,
+        slot: Option<String>,
+    },
 }
 
-struct Item {
-    kind: Kind,
-    center: (f32, f32),
+pub(crate) struct Item {
+    pub(crate) kind: Kind,
+    pub(crate) center: (f32, f32),
     /// Circumradius.
-    radius: f32,
+    pub(crate) radius: f32,
 }
 
 struct Scene {
@@ -286,7 +295,7 @@ fn visible(team: &Team, options: &ViewOptions) -> Vec<(u8, Tile, (i32, i32))> {
 }
 
 /// Extent of the items as (left, top, right, bottom); all zero without items.
-fn extent(items: &[Item]) -> (f32, f32, f32, f32) {
+pub(crate) fn extent(items: &[Item]) -> (f32, f32, f32, f32) {
     if items.is_empty() {
         return (0.0, 0.0, 0.0, 0.0);
     }
@@ -301,9 +310,11 @@ fn extent(items: &[Item]) -> (f32, f32, f32, f32) {
     )
 }
 
-/// Positions everything. Artifacts stand beside the board: own at the
-/// bottom left, enemy at the top right; `inverted` turns it all by 180°.
-fn scene(team: &Team, options: &ViewOptions, footer: bool) -> Scene {
+/// Positions everything around the origin, one hex having the circumradius
+/// `HEX`. Artifacts stand beside the board: own at the bottom left, enemy at
+/// the top right; `inverted` turns it all by 180°. The Comp Builder board
+/// draws from this too, so tab and picture show the same layout.
+pub(crate) fn layout(team: &Team, options: &ViewOptions) -> Vec<Item> {
     let mut items: Vec<Item> = visible(team, options)
         .into_iter()
         .map(|(id, tile, (q, r))| {
@@ -318,30 +329,40 @@ fn scene(team: &Team, options: &ViewOptions, footer: bool) -> Scene {
     let (left, top, right, bottom) = extent(&items);
     let art_apothem = ART_HEX * SQRT3 / 2.0;
     let step = ART_HEX * 2.0 + 6.0;
-    let slots = |side: usize| -> Vec<Option<String>> {
+    // (slot index, content) of the slots shown; hidden empty slots leave no gap.
+    let slots = |side: usize| -> Vec<(usize, Option<String>)> {
         team.artifacts[side]
             .iter()
-            .filter(|slot| slot.is_some() || options.empty_artifacts)
-            .cloned()
+            .enumerate()
+            .filter(|(_, slot)| slot.is_some() || options.empty_artifacts)
+            .map(|(index, slot)| (index, slot.clone()))
             .collect()
     };
-    for (index, slot) in slots(0).into_iter().enumerate() {
+    for (row, (index, slot)) in slots(0).into_iter().enumerate() {
         items.push(Item {
-            kind: Kind::Artifact { slot },
+            kind: Kind::Artifact {
+                side: 0,
+                index,
+                slot,
+            },
             center: (
                 left - 16.0 - art_apothem,
-                bottom - ART_HEX - index as f32 * step,
+                bottom - ART_HEX - row as f32 * step,
             ),
             radius: ART_HEX,
         });
     }
     if options.enemy {
-        for (index, slot) in slots(1).into_iter().enumerate() {
+        for (row, (index, slot)) in slots(1).into_iter().enumerate() {
             items.push(Item {
-                kind: Kind::Artifact { slot },
+                kind: Kind::Artifact {
+                    side: 1,
+                    index,
+                    slot,
+                },
                 center: (
                     right + 16.0 + art_apothem,
-                    top + ART_HEX + index as f32 * step,
+                    top + ART_HEX + row as f32 * step,
                 ),
                 radius: ART_HEX,
             });
@@ -352,6 +373,12 @@ fn scene(team: &Team, options: &ViewOptions, footer: bool) -> Scene {
             item.center = (-item.center.0, -item.center.1);
         }
     }
+    items
+}
+
+/// The layout moved into a picture with margin, title and optional footer.
+fn scene(team: &Team, options: &ViewOptions, footer: bool) -> Scene {
+    let mut items = layout(team, options);
     let (min_x, min_y, max_x, max_y) = extent(&items);
     for item in &mut items {
         item.center = (
@@ -368,7 +395,7 @@ fn scene(team: &Team, options: &ViewOptions, footer: bool) -> Scene {
 }
 
 /// Fill (none for an empty tile) and frame of a tile.
-fn tile_style(tile: Tile, own: &PlayerStyle) -> (Option<Rgba<u8>>, Rgba<u8>) {
+pub(crate) fn tile_style(tile: Tile, own: &PlayerStyle) -> (Option<Rgba<u8>>, Rgba<u8>) {
     match tile.kind {
         TileKind::Player => (
             Some(BACKGROUNDS[own.background % BACKGROUNDS.len()]),
@@ -471,7 +498,7 @@ fn render_team(
 fn draw_artifacts(image: &mut RgbaImage, scene: &Scene, pictures: &Pictures) {
     let apothem = ART_HEX * SQRT3 / 2.0 - HEX_GAP / 2.0;
     for item in &scene.items {
-        let Kind::Artifact { slot } = &item.kind else {
+        let Kind::Artifact { slot, .. } = &item.kind else {
             continue;
         };
         let center = item.center;

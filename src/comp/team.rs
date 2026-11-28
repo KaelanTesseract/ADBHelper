@@ -262,9 +262,14 @@ impl Comp {
         dupes
     }
 
+    /// "Clear ALL Units": units and artifacts of every team; maps stay.
     pub fn clear_all_units(&mut self) {
         for team in &mut self.teams {
             team.clear_units();
+            team.artifacts
+                .iter_mut()
+                .flatten()
+                .for_each(|slot| *slot = None);
         }
     }
 }
@@ -396,5 +401,17 @@ mod tests {
         assert!(!team.is_empty());
         team.clear_all();
         assert!(team.is_empty());
+    }
+
+    #[test]
+    fn clearing_all_units_also_empties_artifacts_but_keeps_maps() {
+        let mut comp = Comp::new();
+        comp.teams[2].set_map("arena2");
+        comp.teams[2].set_artifact(Side::Player, 0, Some("x".into()));
+        let tile = tiles_of(&comp.teams[2], Side::Player)[0];
+        comp.teams[2].place(tile, hero("a")).unwrap();
+        comp.clear_all_units();
+        assert!(comp.teams[2].is_empty());
+        assert_eq!(comp.teams[2].map, "arena2");
     }
 }
