@@ -28,9 +28,15 @@ impl PlayerApp {
         self.update_error = None;
         let sender = self.sender.clone();
         thread::spawn(move || {
-            let result = updater::download_and_handoff(&release, |percent| {
-                let _ = sender.send(Event::UpdateProgress(percent));
-            });
+            let result = updater::download_and_handoff(
+                &release,
+                |percent| {
+                    let _ = sender.send(Event::UpdateProgress(percent));
+                },
+                |line| {
+                    let _ = sender.send(Event::Log(line));
+                },
+            );
             let _ = sender.send(Event::UpdateReady(result));
         });
     }

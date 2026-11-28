@@ -4,6 +4,7 @@ mod activity;
 mod adb;
 mod afk_journey;
 mod app;
+mod assets;
 mod charts;
 mod comp;
 mod credentials;

@@ -315,10 +315,6 @@ pub(super) fn scan(
     if matches!(depth, Depth::Full { .. }) {
         db.merge_facts(&hero_facts::fetch_facts(log, driver.cancelled)?);
     }
-    let added = hero_portraits::fetch_missing(log, driver.cancelled)?;
-    if added > 0 {
-        log(tr!("hero-db-portraits-added", count = added));
-    }
     save(&mut db)?;
     let aliases = alias_keys();
     let roster_size = db.heroes.len().max(1);

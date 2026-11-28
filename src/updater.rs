@@ -19,7 +19,7 @@ pub const ASSET_NAME: &str = "ADBHelper-Windows-x64.exe";
 pub const SETUP_NAME: &str = "ADBHelper-Setup-x64.exe";
 /// Public half of the maintainer's minisign key. Updates are only offered and
 /// installed when the release carries a matching signature for this version.
-const PUBLIC_KEY: &str = include_str!("../minisign.pub");
+pub(crate) const PUBLIC_KEY: &str = include_str!("../minisign.pub");
 const MAX_SIGNATURE_SIZE: u64 = 4096;
 /// Background checks after the one at startup; Settings also has a manual check.
 pub const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
@@ -57,6 +57,16 @@ pub struct Release {
     pub notes: String,
     pub url: String,
     pub artwork: Option<ReleaseArtwork>,
+    /// The signed pictures of the release (`ADBHelper-Assets.tar`), if any.
+    pub assets: Option<AssetBundle>,
+    download: String,
+    size: u64,
+    sha256: String,
+    signature: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AssetBundle {
     download: String,
     size: u64,
     sha256: String,
@@ -148,11 +158,99 @@ fn parse_release(json: &str, current: &str) -> Result<Option<Release>, String> {
         notes,
         url: format!("{REPOSITORY_URL}/releases/tag/{}", release.tag_name),
         artwork,
+        assets: asset_bundle(&release.assets),
         download: asset.browser_download_url.clone(),
         size: asset.size,
         sha256: sha256.to_owned(),
         signature: signature.browser_download_url.clone(),
     }))
+}
+
+/// The picture package of a release with its signature. Without a valid
+/// package and signature the release simply brings no pictures.
+fn asset_bundle(assets: &[GithubAsset]) -> Option<AssetBundle> {
+    let prefix = format!("{REPOSITORY_URL}/releases/download/");
+    let name = crate::assets::BUNDLE_NAME;
+    let signature_name = format!("{name}{}", crate::release_signature::SUFFIX);
+    let bundle = assets.iter().find(|a| a.name == name)?;
+    let signature = assets.iter().find(|a| a.name == signature_name)?;
+    let sha256 = bundle
+        .digest
+        .as_deref()
+        .and_then(|d| d.strip_prefix("sha256:"))
+        .filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))?;
+    (bundle.browser_download_url.starts_with(&prefix)
+        && signature.browser_download_url.starts_with(&prefix)
+        && (1..=MAX_SIZE).contains(&bundle.size)
+        && (1..=MAX_SIGNATURE_SIZE).contains(&signature.size))
+    .then(|| AssetBundle {
+        download: bundle.browser_download_url.clone(),
+        size: bundle.size,
+        sha256: sha256.to_ascii_lowercase(),
+        signature: signature.browser_download_url.clone(),
+    })
+}
+
+/// Version and picture package of the release of the running version.
+fn parse_own_release(json: &str, current: &str) -> Result<(String, AssetBundle), String> {
+    let release: GithubRelease =
+        serde_json::from_str(json).map_err(|e| tr!("updater-invalid-release-response-e", e = e))?;
+    let version = Version::parse(
+        release
+            .tag_name
+            .strip_prefix('v')
+            .unwrap_or(&release.tag_name),
+    )
+    .map_err(|e| e.to_string())?;
+    if version != Version::parse(current).map_err(|e| e.to_string())? {
+        return Err(tr!("updater-invalid-release-file").into());
+    }
+    let bundle =
+        asset_bundle(&release.assets).ok_or(tr!("updater-the-release-has-no-signed-pictures"))?;
+    Ok((version.to_string(), bundle))
+}
+
+/// Downloads the picture package of `release`, checks it and unpacks it into
+/// `%APPDATA%\ADBHelper\assets`. Returns how many pictures it has.
+pub fn fetch_assets(release: &Release, progress: impl FnMut(u8)) -> Result<usize, String> {
+    let bundle = release
+        .assets
+        .as_ref()
+        .ok_or(tr!("updater-the-release-has-no-signed-pictures"))?;
+    fetch_bundle(bundle, &release.version, progress)
+}
+
+/// Loads the pictures of the release this app belongs to (tag `v{VERSION}`),
+/// for a copy that came without them.
+pub fn fetch_assets_of_running_version(progress: impl FnMut(u8)) -> Result<usize, String> {
+    let json = release_json(&format!("tags/v{VERSION}"))?
+        .ok_or_else(|| tr!("updater-no-release-for-version", version = VERSION))?;
+    let (version, bundle) = parse_own_release(&json, VERSION)?;
+    fetch_bundle(&bundle, &version, progress)
+}
+
+fn fetch_bundle(
+    bundle: &AssetBundle,
+    version: &str,
+    mut progress: impl FnMut(u8),
+) -> Result<usize, String> {
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|e| e.to_string())?
+        .as_nanos();
+    let folder =
+        std::env::temp_dir().join(format!("adbhelper-assets-{}-{nonce}", std::process::id()));
+    fs::create_dir(&folder).map_err(|e| e.to_string())?;
+    let path = folder.join(crate::assets::BUNDLE_NAME);
+    let result = download_to(&bundle.download, bundle.size, &path, &mut progress).and_then(|()| {
+        if fs::metadata(&path).map_err(|e| e.to_string())?.len() != bundle.size {
+            return Err(tr!("updater-the-download-is-incomplete").into());
+        }
+        let signature = fetch_signature(&bundle.signature)?;
+        crate::assets::unpack_verified(&path, &bundle.sha256, &signature, version)
+    });
+    let _ = fs::remove_dir_all(&folder);
+    result
 }
 
 pub fn patch_note_image(line: &str) -> Option<(&str, &str)> {
@@ -250,7 +348,7 @@ fn verify_signature(
     verify_signature_of(file, ASSET_NAME, signature, version, public_key)
 }
 
-fn verify_signature_of(
+pub(crate) fn verify_signature_of(
     file: &Path,
     file_name: &str,
     signature: &str,
@@ -278,15 +376,16 @@ fn verify_signature_of(
 }
 
 pub fn check(current: &str) -> Result<Option<Release>, String> {
-    match latest_release_json()? {
+    match release_json("latest")? {
         Some(json) => parse_release(&json, current),
         None => Ok(None),
     }
 }
 
-/// The latest public release from the GitHub API, or `None` before the first release.
-fn latest_release_json() -> Result<Option<String>, String> {
-    let url = format!("https://api.github.com/repos/{REPOSITORY}/releases/latest");
+/// A public release from the GitHub API (`latest` or `tags/v1.2.3`), or
+/// `None` when there is none.
+fn release_json(which: &str) -> Result<Option<String>, String> {
+    let url = format!("https://api.github.com/repos/{REPOSITORY}/releases/{which}");
     let mut response = match agent(Duration::from_secs(20))
         .get(&url)
         .header("User-Agent", &format!("ADBHelper/{VERSION}"))
@@ -306,7 +405,7 @@ fn latest_release_json() -> Result<Option<String>, String> {
     Ok(Some(json))
 }
 
-fn sha256_file(path: &Path) -> Result<String, String> {
+pub(crate) fn sha256_file(path: &Path) -> Result<String, String> {
     let mut file = fs::File::open(path).map_err(|e| e.to_string())?;
     let mut hash = Sha256::new();
     let mut buffer = [0_u8; 65536];
@@ -490,7 +589,7 @@ fn parse_installer(json: &str) -> Result<InstallerAsset, String> {
 /// SHA-256 and signature like an update. Runs off the UI thread.
 pub fn download_installer(mut progress: impl FnMut(u8)) -> Result<PathBuf, String> {
     let json =
-        latest_release_json()?.ok_or(tr!("updater-the-latest-release-has-no-signed-installer"))?;
+        release_json("latest")?.ok_or(tr!("updater-the-latest-release-has-no-signed-installer"))?;
     let installer = parse_installer(&json)?;
     let nonce = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -531,7 +630,13 @@ pub fn launch_installer(path: &Path) -> Result<(), String> {
 }
 
 /// Runs off the UI thread. The original app stays open until the helper is ready.
-pub fn download_and_handoff(release: &Release, mut progress: impl FnMut(u8)) -> Result<(), String> {
+/// The pictures of the new release are unpacked before the EXE is replaced;
+/// if that fails, `log` gets the reason and the EXE update goes on.
+pub fn download_and_handoff(
+    release: &Release,
+    mut progress: impl FnMut(u8),
+    mut log: impl FnMut(String),
+) -> Result<(), String> {
     let target = std::env::current_exe()
         .and_then(fs::canonicalize)
         .map_err(|e| e.to_string())?;
@@ -554,6 +659,13 @@ pub fn download_and_handoff(release: &Release, mut progress: impl FnMut(u8)) -> 
     verify_executable(&download, release.size, &release.sha256)?;
     let signature = fetch_signature(&release.signature)?;
     verify_signature(&download, &signature, &release.version, PUBLIC_KEY)?;
+    if release.assets.is_some()
+        && crate::assets::installed_version().as_deref() != Some(release.version.as_str())
+    {
+        if let Err(error) = fetch_assets(release, |_| {}) {
+            log(tr!("assets-pictures-not-loaded", error = error));
+        }
+    }
     let job = Job {
         target: target.clone(),
         staging: staging.clone(),
@@ -653,7 +765,7 @@ fn wait_for_parent(_: u32, _: &Path) -> Result<(), String> {
     Err(tr!("updater-automatic-installation-is-available-on-windows").into())
 }
 
-fn rename_with_retry(source: &Path, destination: &Path) -> std::io::Result<()> {
+pub(crate) fn rename_with_retry(source: &Path, destination: &Path) -> std::io::Result<()> {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         match fs::rename(source, destination) {
@@ -1050,6 +1162,61 @@ mod tests {
         assert!(parse_release(&draft.to_string(), "0.2.0")
             .unwrap()
             .is_none());
+    }
+
+    fn with_assets(mut json: serde_json::Value) -> serde_json::Value {
+        let tag = json["tag_name"].as_str().unwrap().to_owned();
+        let name = crate::assets::BUNDLE_NAME;
+        let base = format!("{REPOSITORY_URL}/releases/download/{tag}");
+        let assets = json["assets"].as_array_mut().unwrap();
+        assets.push(serde_json::json!({"name":name,"browser_download_url":format!("{base}/{name}"),"size":5_000_000,"digest":format!("sha256:{}", "B".repeat(64))}));
+        assets.push(serde_json::json!({"name":format!("{name}.minisig"),"browser_download_url":format!("{base}/{name}.minisig"),"size":330}));
+        json
+    }
+
+    #[test]
+    fn the_assets_tar_is_read_when_present() {
+        let json = with_assets(release("v0.7.0"));
+        let found = parse_release(&json.to_string(), "0.6.0").unwrap().unwrap();
+        let base = format!("{REPOSITORY_URL}/releases/download/v0.7.0");
+        assert_eq!(
+            found.assets,
+            Some(AssetBundle {
+                download: format!("{base}/ADBHelper-Assets.tar"),
+                size: 5_000_000,
+                sha256: "b".repeat(64),
+                signature: format!("{base}/ADBHelper-Assets.tar.minisig"),
+            })
+        );
+        // The running version takes the pictures of its own release.
+        let (version, bundle) = parse_own_release(&json.to_string(), "0.7.0").unwrap();
+        assert_eq!((version.as_str(), Some(bundle)), ("0.7.0", found.assets));
+        assert!(parse_own_release(&json.to_string(), "0.6.0").is_err());
+        assert!(parse_own_release(&release("v0.7.0").to_string(), "0.7.0").is_err());
+    }
+
+    #[test]
+    fn a_release_without_assets_still_updates() {
+        let plain = parse_release(&release("v0.7.0").to_string(), "0.6.0").unwrap();
+        assert_eq!(plain.unwrap().assets, None);
+        // An unsigned tar, a foreign address or a bad hash only drops the
+        // pictures, never the EXE update.
+        for broken in ["unsigned", "url", "digest", "size"] {
+            let mut json = with_assets(release("v0.7.0"));
+            match broken {
+                "unsigned" => {
+                    json["assets"].as_array_mut().unwrap().pop();
+                }
+                "url" => {
+                    json["assets"][2]["browser_download_url"] =
+                        serde_json::json!("https://example.com/ADBHelper-Assets.tar")
+                }
+                "digest" => json["assets"][2]["digest"] = serde_json::json!("sha256:xyz"),
+                _ => json["assets"][2]["size"] = serde_json::json!(0),
+            }
+            let found = parse_release(&json.to_string(), "0.6.0").unwrap();
+            assert_eq!(found.unwrap().assets, None, "{broken}");
+        }
     }
 
     #[test]

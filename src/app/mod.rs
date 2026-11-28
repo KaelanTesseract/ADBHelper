@@ -59,6 +59,8 @@ enum Event {
     UpdateReady(Result<(), String>),
     InstallerProgress(u8),
     InstallerReady(Result<std::path::PathBuf, String>),
+    /// The release pictures were loaded at start (or not); the message says how it went.
+    PicturesLoaded(String),
 }
 
 enum ArtworkState {
@@ -348,6 +350,16 @@ impl PlayerApp {
         }
         app.saved_settings = saved_settings::SavedSettings::from_app(&app);
         app.refresh_devices();
+        // A copy without pictures (a single EXE) loads those of its release once.
+        if crate::assets::find("assets.json").is_none() {
+            let sender = app.sender.clone();
+            let context = context.egui_ctx.clone();
+            thread::spawn(move || {
+                let result = updater::fetch_assets_of_running_version(|_| {});
+                let _ = sender.send(Event::PicturesLoaded(hero_box::pictures_message(result)));
+                context.request_repaint();
+            });
+        }
         let update_sender = app.sender.clone();
         let update_context = context.egui_ctx.clone();
         thread::spawn(move || {
@@ -522,6 +534,10 @@ impl PlayerApp {
                 }
                 Event::InstallerProgress(percent) => self.installer_progress = Some(percent),
                 Event::InstallerReady(result) => self.installer_ready(result),
+                Event::PicturesLoaded(message) => {
+                    self.log(message);
+                    self.hero_box.reload();
+                }
                 Event::Busy(busy) => {
                     self.busy = busy;
                     if !busy {

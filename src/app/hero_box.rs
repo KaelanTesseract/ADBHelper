@@ -149,6 +149,14 @@ fn sorted(db: HeroDatabase) -> Vec<HeroRecord> {
     heroes
 }
 
+/// What loading the release pictures did, for the log or the Hero Box.
+pub(super) fn pictures_message(result: Result<usize, String>) -> String {
+    match result {
+        Ok(count) => tr!("assets-pictures-loaded", count = count),
+        Err(error) => tr!("assets-pictures-not-loaded", error = error),
+    }
+}
+
 /// The stored faction symbols by faction name, for the picture.
 fn faction_icons() -> std::collections::BTreeMap<String, image::RgbaImage> {
     hero_portraits::FACTIONS
@@ -417,24 +425,14 @@ impl PlayerApp {
         }
     }
 
-    /// Downloads missing portraits on a background thread.
-    fn load_portraits(&mut self, context: &egui::Context) {
+    /// Loads the signed pictures of this version's release on a background
+    /// thread.
+    fn load_pictures(&mut self, context: &egui::Context) {
         let result = std::sync::Arc::new(std::sync::Mutex::new(None));
         self.hero_box.download = Some(result.clone());
         let context = context.clone();
         thread::spawn(move || {
-            let mut lines = Vec::new();
-            let added = hero_portraits::fetch_missing(
-                &mut |line| lines.push(line),
-                &AtomicBool::new(false),
-            );
-            let message = match added {
-                Ok(added) if lines.is_empty() => {
-                    tr!("hero-db-portraits-added", count = added).to_owned()
-                }
-                Ok(_) => lines.join(" "),
-                Err(error) => error.to_string(),
-            };
+            let message = pictures_message(updater::fetch_assets_of_running_version(|_| {}));
             if let Ok(mut slot) = result.lock() {
                 *slot = Some(message);
             }
@@ -484,11 +482,12 @@ impl PlayerApp {
                 if ui
                     .add_enabled(
                         !downloading,
-                        egui::Button::new(tr!("app-hero-box-load-portraits")),
+                        egui::Button::new(tr!("app-hero-box-load-pictures")),
                     )
+                    .on_hover_text(tr!("app-hero-box-load-pictures-hint"))
                     .clicked()
                 {
-                    self.load_portraits(ui.ctx());
+                    self.load_pictures(ui.ctx());
                 }
                 if downloading {
                     ui.spinner();

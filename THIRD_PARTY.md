@@ -56,8 +56,9 @@ Community Data License Agreement - Permissive 2.0:
 The installer brings hero portraits, the seven faction symbols, the six class
 symbols and the Comp Builder pictures (artifacts and units) in `assets` next
 to `ADBHelper.exe`; the same files are published as the signed release file
-`ADBHelper-Assets.tar`. Whatever it does not cover is
-downloaded once to `%APPDATA%\ADBHelper\heroes\portraits\web`. They come from
+`ADBHelper-Assets.tar`, which every in-app update (and a copy without the
+installer, once) unpacks to `%APPDATA%\ADBHelper\assets`. The app never
+downloads pictures from their sources. They come from
 [arnecls/afjk-characters](https://github.com/arnecls/afjk-characters), which
 takes them from the [AFK Journey Fandom wiki](https://afk-journey.fandom.com/).
 The pictures are artwork of AFK Journey; all rights belong to its publisher.
