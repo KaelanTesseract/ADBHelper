@@ -774,9 +774,7 @@ impl PlayerApp {
             column(ui, LEFT_WIDTH, height, |ui| builder.left_column(ui));
             column(ui, middle, height, |ui| match builder.view {
                 View::Formations => builder.show_board(ui),
-                View::Ascensions => {
-                    ui.heading(tr!("comp-view-ascensions"));
-                }
+                View::Ascensions => builder.show_ascensions(ui),
             });
             column(ui, right, height, |ui| builder.unit_column(ui));
         });

@@ -106,6 +106,28 @@ pub(super) fn team_picture(
     )
 }
 
+/// The ascension picture of one team, as the Ascensions view makes it.
+pub(super) fn ascension_team_picture(
+    comp: &crate::comp::Comp,
+    team: usize,
+    heroes: &BTreeMap<String, HeroRecord>,
+) -> image::RgbaImage {
+    let unit = |unit: &UnitId| unit_picture(heroes, unit);
+    let pictures = Pictures {
+        unit: &unit,
+        artifact: &artifact_picture,
+        logo: comp_image::load_logo(),
+    };
+    let title = tr!("comp-team-title", name = TEAM_NAMES[team]);
+    comp_image::ascension_picture(
+        &comp.teams[team],
+        &title,
+        comp.options.card_style,
+        comp.options.hide_logo,
+        &pictures,
+    )
+}
+
 /// All teams with something in them; `None` when every team is empty.
 fn all_teams_picture(
     comp: &crate::comp::Comp,
@@ -121,7 +143,7 @@ fn all_teams_picture(
 }
 
 /// Writes the picture to `comps\<name>.png`, creating the folder.
-fn save_picture(picture: &image::RgbaImage, name: &str) -> Result<PathBuf, String> {
+pub(super) fn save_picture(picture: &image::RgbaImage, name: &str) -> Result<PathBuf, String> {
     let file = picture_file(name).map_err(|error| error.to_string())?;
     if let Some(folder) = file.parent() {
         std::fs::create_dir_all(folder).map_err(|error| error.to_string())?;
@@ -568,7 +590,7 @@ impl CompBuilder {
         });
     }
 
-    fn report_saved(&mut self, result: Result<PathBuf, String>) {
+    pub(super) fn report_saved(&mut self, result: Result<PathBuf, String>) {
         self.message = Some(match result {
             Ok(file) => {
                 self.saved_folder = file.parent().map(PathBuf::from);
@@ -772,5 +794,45 @@ mod tests {
     fn both_artifact_tabs_have_entries() {
         assert!(artifacts_of(true).count() > 0);
         assert!(artifacts_of(false).count() > 0);
+    }
+
+    /// Writes the ascension picture of the first team that has units to
+    /// `ADBHELPER_SAMPLE_PICTURE`, through the path of the buttons.
+    #[test]
+    #[ignore = "writes a file for a visual check"]
+    fn sample_ascension_picture() {
+        let path = std::env::var("ADBHELPER_SAMPLE_PICTURE").expect("ADBHELPER_SAMPLE_PICTURE");
+        let db = crate::afk_journey::progression::hero_db::HeroDatabase::load_quietly();
+        let mut comp = crate::comp::Comp::new();
+        for (index, id) in db.heroes.keys().take(7).enumerate() {
+            comp.teams[0].units.insert(
+                index as u8 + 1,
+                crate::comp::team::Placed {
+                    unit: UnitId::Hero(id.clone()),
+                    ascension: None,
+                    ex_level: None,
+                },
+            );
+        }
+        comp.teams[0].units.insert(
+            40,
+            crate::comp::team::Placed {
+                unit: UnitId::Special("zanie-turret".into()),
+                ascension: None,
+                ex_level: None,
+            },
+        );
+        super::super::comp_builder_ascensions::apply_own_values(&mut comp, &db);
+        for (index, placed) in comp.teams[0].units.values_mut().enumerate() {
+            if matches!(placed.unit, UnitId::Hero(_)) {
+                placed.ascension =
+                    Some(["Elite", "Mythic+", "Supreme+", "Paragon 4"][index % 4].into());
+                placed.ex_level = Some(index as u32 * 5);
+            }
+        }
+        comp.options.card_style = std::env::var("ADBHELPER_CARD").is_ok();
+        ascension_team_picture(&comp, 0, &db.heroes)
+            .save(path)
+            .expect("save");
     }
 }

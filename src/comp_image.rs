@@ -62,9 +62,7 @@ const TITLE_SIZE: f32 = 30.0;
 const FOOTER: f32 = 56.0;
 const LOGO_HEIGHT: u32 = 40;
 /// Ascension view: hero cells per row and circumradius of a hex portrait.
-#[allow(dead_code)] // The Ascensions view uses it (Task 11).
 const ROW_LIMIT: usize = 10;
-#[allow(dead_code)] // The Ascensions view uses it (Task 11).
 const ASC_HEX: f32 = 56.0;
 const TEAMS_PER_ROW: usize = 5;
 
@@ -577,8 +575,13 @@ pub fn all_teams_picture(comp: &Comp, pictures: &Pictures) -> Option<RgbaImage> 
 /// The units of a team in their numbering order: title, then a row of
 /// portraits (in hexes, or on cards when `card`; ten per row at most) with
 /// name, ascension badge and EX level. No board.
-#[allow(dead_code)] // The Ascensions view uses it (Task 11).
-pub fn ascension_picture(team: &Team, title: &str, card: bool, pictures: &Pictures) -> RgbaImage {
+pub fn ascension_picture(
+    team: &Team,
+    title: &str,
+    card: bool,
+    hide_logo: bool,
+    pictures: &Pictures,
+) -> RgbaImage {
     let numbers = team.board.numbers();
     let mut ids: Vec<u8> = team.units.keys().copied().collect();
     ids.sort_by_key(|id| numbers.get(id).copied().unwrap_or(u32::MAX));
@@ -651,7 +654,9 @@ pub fn ascension_picture(team: &Team, title: &str, card: bool, pictures: &Pictur
             baseline,
         );
     }
-    draw_logo(&mut image, &pictures.logo);
+    if !hide_logo {
+        draw_logo(&mut image, &pictures.logo);
+    }
     image
 }
 
@@ -767,9 +772,27 @@ mod tests {
             &pictures,
         );
         assert_eq!(plain_team.as_raw(), ascended.as_raw());
-        let card = ascension_picture(&team_with_unit(Some("Paragon 4")), "T", true, &pictures);
-        let card_plain = ascension_picture(&team_with_unit(None), "T", true, &pictures);
+        let card = ascension_picture(
+            &team_with_unit(Some("Paragon 4")),
+            "T",
+            true,
+            false,
+            &pictures,
+        );
+        let card_plain = ascension_picture(&team_with_unit(None), "T", true, false, &pictures);
         assert_ne!(card.as_raw(), card_plain.as_raw());
+    }
+
+    #[test]
+    fn the_ascension_picture_can_leave_out_the_logo() {
+        let (unit, artifact) = (named, no_artifact);
+        let mut pictures = pictures(&unit, &artifact);
+        pictures.logo = load_logo();
+        let team = team_with_unit(Some("Elite"));
+        let with = ascension_picture(&team, "T", true, false, &pictures);
+        let without = ascension_picture(&team, "T", true, true, &pictures);
+        assert_eq!(with.dimensions(), without.dimensions());
+        assert_ne!(with.as_raw(), without.as_raw());
     }
 
     fn comp_with(teams: usize) -> Comp {
@@ -881,7 +904,7 @@ mod tests {
             outline: 5,
         };
         let board = team_picture(&team, "Team A1", &options, &style, &pictures);
-        let row = ascension_picture(&team, "Team A1", false, &pictures);
+        let row = ascension_picture(&team, "Team A1", false, false, &pictures);
         let mut sheet = RgbaImage::from_pixel(
             board.width().max(row.width()),
             board.height() + row.height(),
