@@ -716,3 +716,5 @@ updater-no-release-for-version = Für Version { $version } gibt es kein Release.
 activity-hero-box-scan = Hero-Box-Scan
 app-hero-box-scan = Aufstieg und EX-Waffe scannen
 app-hero-box-scan-hint = Liest nur Aufstieg und EX-Waffen-Stufe jedes eigenen Helden. Stelle den Fraktionsfilter in der Resonating Hall auf „Alle“. Den vollen Scan der Heldendatenbank mit Werten und Fertigkeiten gibt es in den Einstellungen.
+
+comp-team-title = Team { $name }

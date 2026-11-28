@@ -716,3 +716,5 @@ updater-no-release-for-version = There is no release for version { $version }.
 activity-hero-box-scan = Hero Box scan
 app-hero-box-scan = Scan ascension and EX weapon
 app-hero-box-scan-hint = Reads only the ascension and EX weapon level of every owned hero. Set the faction filter in the Resonating Hall to All. The full hero database scan with stats and skills is in Settings.
+
+comp-team-title = Team { $name }

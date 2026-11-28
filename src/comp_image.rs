@@ -11,6 +11,7 @@ use crate::hero_box_image::{
     blend, draw_hero, draw_label, name_lines, rounded_rect, BoxHero, BACKGROUND, BADGE,
     FRAME_COLOR, GOLD, LIGHT, MUTED, PANEL, PLACEHOLDER, TEXT_SIZE, TILE, TILE_HEIGHT,
 };
+use crate::localization::tr;
 use crate::text_raster::{draw_text, text_width};
 use image::{imageops, Rgba, RgbaImage};
 
@@ -431,12 +432,6 @@ fn render_team(
             }
             hex_ring(&mut image, center, apothem, RING, outline);
         }
-        if tile.hero_swap && matches!(tile.kind, TileKind::Player | TileKind::Enemy) {
-            swap_symbol(
-                &mut image,
-                (center.0 + apothem * 0.55, center.1 - HEX * 0.5),
-            );
-        }
         if let Some(number) = numbers.get(id).filter(|_| options.numbers) {
             let text = number.to_string();
             if placed.is_some() {
@@ -454,6 +449,16 @@ fn render_team(
                 let baseline = center.1 + HEX * 0.55;
                 centered_text(&mut image, center.0, baseline, 14.0, &text, MUTED);
             }
+        }
+    }
+    // Swap symbols last, so no later hex can cut into one.
+    for item in &scene.items {
+        let Kind::Tile { tile, .. } = &item.kind else {
+            continue;
+        };
+        if tile.hero_swap && matches!(tile.kind, TileKind::Player | TileKind::Enemy) {
+            let (x, y) = item.center;
+            swap_symbol(&mut image, (x + 14.0, y - 26.0));
         }
     }
     draw_artifacts(&mut image, &scene, pictures);
@@ -511,7 +516,7 @@ pub fn all_teams_picture(comp: &Comp, pictures: &Pictures) -> Option<RgbaImage> 
         .zip(TEAM_NAMES)
         .filter(|(team, _)| !team.is_empty())
         .map(|(team, name)| {
-            let title = format!("Team {name}");
+            let title = tr!("comp-team-title", name = name);
             render_team(team, &title, &comp.options, &comp.style, pictures, false)
         })
         .collect();
@@ -777,6 +782,23 @@ mod tests {
     }
 
     #[test]
+    fn a_hero_swap_tile_shows_its_symbol() {
+        let (unit, artifact) = (named, no_artifact);
+        let pictures = pictures(&unit, &artifact);
+        let style = PlayerStyle::default();
+        let mut team = Team::new();
+        let plain_image = team_picture(&team, "T", &plain(), &style, &pictures);
+        team.board.paint(4, crate::comp::Brush::HeroSwap);
+        let marked = team_picture(&team, "T", &plain(), &style, &pictures);
+        let differing = plain_image
+            .pixels()
+            .zip(marked.pixels())
+            .filter(|(a, b)| a != b)
+            .count();
+        assert!(differing > 30, "symbol expected, {differing} pixels differ");
+    }
+
+    #[test]
     fn inverting_keeps_the_size() {
         let (unit, artifact) = (named, no_artifact);
         let pictures = pictures(&unit, &artifact);
@@ -819,6 +841,8 @@ mod tests {
                 ex_level: None,
             },
         );
+        team.board.paint(2, crate::comp::Brush::HeroSwap);
+        team.board.paint(21, crate::comp::Brush::HeroSwap);
         team.artifacts[0][0] = Some("blazing".into());
         let options = ViewOptions {
             enemy: true,
