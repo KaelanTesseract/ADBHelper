@@ -25,18 +25,18 @@ const ICON: u32 = 44;
 const PANEL_RADIUS: f32 = 12.0;
 const TILE_RADIUS: f32 = 8.0;
 /// Distance between the two label lines.
-const LINE: f32 = 17.0;
-const BACKGROUND: Rgba<u8> = Rgba([17, 19, 23, 255]);
-const PANEL: Rgba<u8> = Rgba([29, 32, 39, 255]);
-const PLACEHOLDER: Rgba<u8> = Rgba([58, 62, 70, 255]);
+pub(crate) const LINE: f32 = 17.0;
+pub(crate) const BACKGROUND: Rgba<u8> = Rgba([17, 19, 23, 255]);
+pub(crate) const PANEL: Rgba<u8> = Rgba([29, 32, 39, 255]);
+pub(crate) const PLACEHOLDER: Rgba<u8> = Rgba([58, 62, 70, 255]);
 pub const FRAME_COLOR: Rgba<u8> = Rgba([92, 98, 112, 255]);
-const BADGE: Rgba<u8> = Rgba([0, 0, 0, 175]);
-const GOLD: Rgba<u8> = Rgba([226, 186, 74, 255]);
-const LIGHT: Rgba<u8> = Rgba([228, 230, 235, 255]);
-const MUTED: Rgba<u8> = Rgba([140, 146, 158, 255]);
-const BLADE: Rgba<u8> = Rgba([215, 222, 235, 255]);
-const GRIP: Rgba<u8> = Rgba([196, 140, 70, 255]);
-const TEXT_SIZE: f32 = 14.0;
+pub(crate) const BADGE: Rgba<u8> = Rgba([0, 0, 0, 175]);
+pub(crate) const GOLD: Rgba<u8> = Rgba([226, 186, 74, 255]);
+pub(crate) const LIGHT: Rgba<u8> = Rgba([228, 230, 235, 255]);
+pub(crate) const MUTED: Rgba<u8> = Rgba([140, 146, 158, 255]);
+pub(crate) const BLADE: Rgba<u8> = Rgba([215, 222, 235, 255]);
+pub(crate) const GRIP: Rgba<u8> = Rgba([196, 140, 70, 255]);
+pub(crate) const TEXT_SIZE: f32 = 14.0;
 
 /// One hero on the picture.
 pub struct BoxHero {
@@ -53,7 +53,7 @@ pub struct BoxHero {
 }
 
 /// Puts `color` over the pixel with `coverage` (0–1) times its alpha.
-fn blend(image: &mut RgbaImage, x: u32, y: u32, color: Rgba<u8>, coverage: f32) {
+pub(crate) fn blend(image: &mut RgbaImage, x: u32, y: u32, color: Rgba<u8>, coverage: f32) {
     if x >= image.width() || y >= image.height() {
         return;
     }
@@ -71,7 +71,15 @@ fn blend(image: &mut RgbaImage, x: u32, y: u32, color: Rgba<u8>, coverage: f32) 
 
 /// How much of the pixel at (`px`, `py`) lies inside the rounded rectangle,
 /// with smooth edges.
-fn rounded_coverage(px: u32, py: u32, x: u32, y: u32, width: u32, height: u32, radius: f32) -> f32 {
+pub(crate) fn rounded_coverage(
+    px: u32,
+    py: u32,
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+    radius: f32,
+) -> f32 {
     let (cx, cy) = (px as f32 + 0.5, py as f32 + 0.5);
     let (left, top) = (x as f32, y as f32);
     let (right, bottom) = (left + width as f32, top + height as f32);
@@ -82,7 +90,7 @@ fn rounded_coverage(px: u32, py: u32, x: u32, y: u32, width: u32, height: u32, r
 }
 
 /// A rounded rectangle in `color`, blended over what is there.
-fn rounded_rect(
+pub(crate) fn rounded_rect(
     image: &mut RgbaImage,
     (x, y, width, height): (u32, u32, u32, u32),
     radius: f32,
@@ -97,7 +105,7 @@ fn rounded_rect(
 }
 
 /// `picture` scaled into the rectangle with rounded corners.
-fn rounded_picture(
+pub(crate) fn rounded_picture(
     image: &mut RgbaImage,
     picture: &RgbaImage,
     (x, y, width, height): (u32, u32, u32, u32),
@@ -252,7 +260,7 @@ fn panel_height(count: usize) -> u32 {
 /// One hero: portrait (or a grey tile) with rounded corners in a uniform
 /// frame, the ascension badge in its corner, and name and EX weapon level
 /// below, with the rest of a long name on a second line.
-fn draw_hero(image: &mut RgbaImage, hero: &BoxHero, x: u32, y: u32) {
+pub(crate) fn draw_hero(image: &mut RgbaImage, hero: &BoxHero, x: u32, y: u32) {
     rounded_rect(image, (x, y, TILE, TILE_HEIGHT), TILE_RADIUS, FRAME_COLOR);
     let inner = (x + 2, y + 2, TILE - 4, TILE_HEIGHT - 4);
     match &hero.portrait {
@@ -275,10 +283,26 @@ fn draw_hero(image: &mut RgbaImage, hero: &BoxHero, x: u32, y: u32) {
             color,
         );
     }
-    let baseline = (y + TILE_HEIGHT + 18) as f32;
-    let left = x as f32;
-    let mut right = (x + TILE) as f32;
-    if let Some(level) = hero.ex_level.filter(|&level| level > 0) {
+    draw_label(
+        image,
+        &hero.name,
+        hero.ex_level,
+        (x as f32, TILE as f32),
+        (y + TILE_HEIGHT + 18) as f32,
+    );
+}
+
+/// Name and EX weapon level on one line under a picture that starts at
+/// `left` and is `width` wide, with the rest of a long name below.
+pub(crate) fn draw_label(
+    image: &mut RgbaImage,
+    name: &str,
+    ex_level: Option<u32>,
+    (left, width): (f32, f32),
+    baseline: f32,
+) {
+    let mut right = left + width;
+    if let Some(level) = ex_level.filter(|&level| level > 0) {
         let text = format!("+{level}");
         right -= text_width(&text, TEXT_SIZE);
         draw_text(image, right, baseline, TEXT_SIZE, &text, LIGHT);
@@ -286,13 +310,13 @@ fn draw_hero(image: &mut RgbaImage, hero: &BoxHero, x: u32, y: u32) {
         draw_sword(image, right, baseline + 1.0, 13.0, BLADE, GRIP);
         right -= 3.0;
     }
-    let (first, second) = name_lines(&hero.name, (right - left).max(0.0), TILE as f32, |text| {
+    let (first, second) = name_lines(name, (right - left).max(0.0), width, |text| {
         text_width(text, TEXT_SIZE)
     });
     let name_x = left + ((right - left) - text_width(&first, TEXT_SIZE)).max(0.0) / 2.0;
     draw_text(image, name_x, baseline, TEXT_SIZE, &first, LIGHT);
     if let Some(second) = second {
-        let second_x = left + (TILE as f32 - text_width(&second, TEXT_SIZE)).max(0.0) / 2.0;
+        let second_x = left + (width - text_width(&second, TEXT_SIZE)).max(0.0) / 2.0;
         draw_text(image, second_x, baseline + LINE, TEXT_SIZE, &second, LIGHT);
     }
 }

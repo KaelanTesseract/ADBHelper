@@ -7,6 +7,7 @@ mod app;
 mod assets;
 mod charts;
 mod comp;
+mod comp_image;
 mod credentials;
 pub mod design_system;
 mod hero_box_image;

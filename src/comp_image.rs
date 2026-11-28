@@ -1,0 +1,843 @@
+//! The Comp Builder pictures: one team on its hex board, all teams side by
+//! side, and the ascension row. Drawn with the same raster routines as the
+//! Hero Box picture; hexes have soft edges.
+
+// The pictures are built ahead of the tabs that use them; drop this once they do.
+#![allow(dead_code)]
+use crate::afk_journey::progression::hero_db::{is_supreme_plus, tier_badge};
+use crate::comp::data::{artifacts, grid};
+use crate::comp::{Comp, PlayerStyle, Team, Tile, TileKind, UnitId, ViewOptions, TEAM_NAMES};
+use crate::hero_box_image::{
+    blend, draw_hero, draw_label, name_lines, rounded_rect, BoxHero, BACKGROUND, BADGE,
+    FRAME_COLOR, GOLD, LIGHT, MUTED, PANEL, PLACEHOLDER, TEXT_SIZE, TILE, TILE_HEIGHT,
+};
+use crate::text_raster::{draw_text, text_width};
+use image::{imageops, Rgba, RgbaImage};
+
+/// Fills of the own hexes ("Customize Player").
+pub const BACKGROUNDS: [Rgba<u8>; 10] = [
+    Rgba([29, 32, 39, 255]),
+    Rgba([22, 44, 74, 255]),
+    Rgba([20, 62, 52, 255]),
+    Rgba([64, 40, 78, 255]),
+    Rgba([78, 38, 44, 255]),
+    Rgba([74, 58, 24, 255]),
+    Rgba([18, 60, 70, 255]),
+    Rgba([56, 62, 70, 255]),
+    Rgba([40, 40, 92, 255]),
+    Rgba([12, 12, 14, 255]),
+];
+
+/// Frame colours of the own hexes ("Customize Player").
+pub const OUTLINES: [Rgba<u8>; 10] = [
+    Rgba([92, 98, 112, 255]),
+    Rgba([86, 156, 230, 255]),
+    Rgba([80, 200, 150, 255]),
+    Rgba([190, 120, 230, 255]),
+    Rgba([230, 100, 110, 255]),
+    Rgba([226, 186, 74, 255]),
+    Rgba([70, 205, 215, 255]),
+    Rgba([228, 230, 235, 255]),
+    Rgba([130, 130, 240, 255]),
+    Rgba([255, 140, 60, 255]),
+];
+
+const ENEMY_FILL: Rgba<u8> = Rgba([66, 28, 32, 255]);
+const ENEMY_OUTLINE: Rgba<u8> = Rgba([196, 72, 72, 255]);
+const BREAKABLE_FILL: Rgba<u8> = Rgba([56, 44, 36, 255]);
+const BREAKABLE_OUTLINE: Rgba<u8> = Rgba([128, 100, 72, 255]);
+const STONE_FILL: Rgba<u8> = Rgba([74, 76, 82, 255]);
+const STONE_OUTLINE: Rgba<u8> = Rgba([112, 116, 124, 255]);
+const GRID_LINE: Rgba<u8> = Rgba([52, 56, 66, 255]);
+
+const SQRT3: f32 = 1.732_050_8;
+/// Circumradius of a board hex and of an artifact hex.
+const HEX: f32 = 52.0;
+const ART_HEX: f32 = 34.0;
+/// Space between neighbouring hexes.
+const HEX_GAP: f32 = 4.0;
+const RING: f32 = 3.0;
+const MARGIN: f32 = 24.0;
+const TITLE_HEIGHT: f32 = 56.0;
+const TITLE_SIZE: f32 = 30.0;
+const FOOTER: f32 = 56.0;
+const LOGO_HEIGHT: u32 = 40;
+/// Ascension view: hero cells per row and circumradius of a hex portrait.
+const ROW_LIMIT: usize = 10;
+const ASC_HEX: f32 = 56.0;
+const TEAMS_PER_ROW: usize = 5;
+
+/// What the pictures need to know about a unit.
+pub struct UnitPicture {
+    pub name: String,
+    pub portrait: Option<RgbaImage>,
+}
+
+/// Where the pictures come from; the caller loads them.
+pub struct Pictures<'a> {
+    pub unit: &'a dyn Fn(&UnitId) -> UnitPicture,
+    pub artifact: &'a dyn Fn(&str) -> Option<RgbaImage>,
+    pub logo: Option<RgbaImage>,
+}
+
+/// The ADBHelper logo, scaled down to what the pictures need.
+pub fn load_logo() -> Option<RgbaImage> {
+    let logo = image::load_from_memory(include_bytes!("../assets/adbhelper-logo-v2.png")).ok()?;
+    let height = LOGO_HEIGHT * 2;
+    let width = (logo.width() * height / logo.height().max(1)).max(1);
+    Some(imageops::resize(
+        &logo.to_rgba8(),
+        width,
+        height,
+        imageops::FilterType::Triangle,
+    ))
+}
+
+// ---------------------------------------------------------------- shapes
+
+/// Distance from the hex centre in the pointy-top hexagon metric; equal to
+/// the apothem on the edge.
+fn hex_metric(dx: f32, dy: f32) -> f32 {
+    let slanted = dx * 0.5;
+    let height = dy * SQRT3 / 2.0;
+    dx.abs()
+        .max((slanted + height).abs())
+        .max((slanted - height).abs())
+}
+
+fn hex_coverage(px: u32, py: u32, (cx, cy): (f32, f32), apothem: f32) -> f32 {
+    let distance = hex_metric(px as f32 + 0.5 - cx, py as f32 + 0.5 - cy) - apothem;
+    (0.5 - distance).clamp(0.0, 1.0)
+}
+
+fn hex_pixels((cx, cy): (f32, f32), apothem: f32) -> impl Iterator<Item = (u32, u32)> {
+    let reach = apothem * 2.0 / SQRT3 + 2.0;
+    let (x0, x1) = (
+        (cx - reach).floor().max(0.0) as u32,
+        (cx + reach).ceil() as u32,
+    );
+    let (y0, y1) = (
+        (cy - reach).floor().max(0.0) as u32,
+        (cy + reach).ceil() as u32,
+    );
+    (y0..=y1).flat_map(move |y| (x0..=x1).map(move |x| (x, y)))
+}
+
+fn hex_fill(image: &mut RgbaImage, center: (f32, f32), apothem: f32, color: Rgba<u8>) {
+    for (x, y) in hex_pixels(center, apothem) {
+        blend(image, x, y, color, hex_coverage(x, y, center, apothem));
+    }
+}
+
+/// The frame of a hex, `width` thick, inside `apothem`.
+fn hex_ring(image: &mut RgbaImage, center: (f32, f32), apothem: f32, width: f32, color: Rgba<u8>) {
+    for (x, y) in hex_pixels(center, apothem) {
+        let outer = hex_coverage(x, y, center, apothem);
+        let inner = hex_coverage(x, y, center, apothem - width);
+        blend(image, x, y, color, outer * (1.0 - inner));
+    }
+}
+
+/// `picture` cropped to the hex's proportions and drawn into it. Portraits
+/// show their upper part (the face); other pictures are cropped centrally.
+fn hex_picture(
+    image: &mut RgbaImage,
+    picture: &RgbaImage,
+    center: (f32, f32),
+    apothem: f32,
+    from_top: bool,
+) {
+    let width = (apothem * 2.0).round().max(1.0) as u32;
+    let height = (apothem * 4.0 / SQRT3).round().max(1.0) as u32;
+    let crop_height = (picture.width() * height / width).clamp(1, picture.height().max(1));
+    let top = if from_top {
+        0
+    } else {
+        picture.height().saturating_sub(crop_height) / 2
+    };
+    let cropped = imageops::crop_imm(picture, 0, top, picture.width(), crop_height).to_image();
+    let scaled = imageops::resize(&cropped, width, height, imageops::FilterType::Triangle);
+    let left = center.0 - width as f32 / 2.0;
+    let upper = center.1 - height as f32 / 2.0;
+    for (dx, dy, pixel) in scaled.enumerate_pixels() {
+        let (x, y) = ((left + dx as f32) as u32, (upper + dy as f32) as u32);
+        blend(image, x, y, *pixel, hex_coverage(x, y, center, apothem));
+    }
+}
+
+/// A line with soft edges.
+fn segment(
+    image: &mut RgbaImage,
+    (x0, y0): (f32, f32),
+    (x1, y1): (f32, f32),
+    width: f32,
+    color: Rgba<u8>,
+) {
+    let (left, right) = (x0.min(x1) - width - 1.0, x0.max(x1) + width + 1.0);
+    let (top, bottom) = (y0.min(y1) - width - 1.0, y0.max(y1) + width + 1.0);
+    let (dx, dy) = (x1 - x0, y1 - y0);
+    let length_sq = (dx * dx + dy * dy).max(f32::EPSILON);
+    for y in top.floor().max(0.0) as u32..=bottom.ceil() as u32 {
+        for x in left.floor().max(0.0) as u32..=right.ceil() as u32 {
+            let (px, py) = (x as f32 + 0.5 - x0, y as f32 + 0.5 - y0);
+            let along = ((px * dx + py * dy) / length_sq).clamp(0.0, 1.0);
+            let distance = ((px - along * dx).powi(2) + (py - along * dy).powi(2)).sqrt();
+            let coverage = (width / 2.0 + 0.5 - distance).clamp(0.0, 1.0);
+            blend(image, x, y, color, coverage);
+        }
+    }
+}
+
+/// An arrow from `from` to `to` with a small head.
+fn arrow(image: &mut RgbaImage, from: (f32, f32), to: (f32, f32), color: Rgba<u8>) {
+    segment(image, from, to, 2.0, color);
+    let sign = if to.0 > from.0 { -1.0 } else { 1.0 };
+    segment(image, to, (to.0 + sign * 4.0, to.1 - 3.5), 2.0, color);
+    segment(image, to, (to.0 + sign * 4.0, to.1 + 3.5), 2.0, color);
+}
+
+/// The hero-swap marker: two arrows in opposite directions on a dark disc.
+fn swap_symbol(image: &mut RgbaImage, (x, y): (f32, f32)) {
+    for (px, py) in hex_pixels((x, y), 11.0) {
+        let distance = ((px as f32 + 0.5 - x).powi(2) + (py as f32 + 0.5 - y).powi(2)).sqrt();
+        blend(image, px, py, BADGE, (12.0 - distance).clamp(0.0, 1.0));
+    }
+    arrow(image, (x - 6.0, y - 3.5), (x + 6.0, y - 3.5), GOLD);
+    arrow(image, (x + 6.0, y + 3.5), (x - 6.0, y + 3.5), GOLD);
+}
+
+fn centered_text(
+    image: &mut RgbaImage,
+    cx: f32,
+    baseline: f32,
+    size: f32,
+    text: &str,
+    color: Rgba<u8>,
+) {
+    let x = cx - text_width(text, size) / 2.0;
+    draw_text(image, x, baseline, size, text, color);
+}
+
+/// A unit or artifact name in a hex without picture, on up to two lines.
+fn name_in_hex(image: &mut RgbaImage, center: (f32, f32), apothem: f32, name: &str, size: f32) {
+    let room = apothem * 1.7;
+    let (first, second) = name_lines(name, room, room, |text| text_width(text, size));
+    let line = size + 1.0;
+    let top = if second.is_some() {
+        center.1 - line * 0.1
+    } else {
+        center.1 + size * 0.35
+    };
+    centered_text(image, center.0, top, size, &first, LIGHT);
+    if let Some(second) = second {
+        centered_text(image, center.0, top + line, size, &second, LIGHT);
+    }
+}
+
+// ---------------------------------------------------------------- team
+
+enum Kind {
+    Tile { id: u8, tile: Tile },
+    Artifact { slot: Option<String> },
+}
+
+struct Item {
+    kind: Kind,
+    center: (f32, f32),
+    /// Circumradius.
+    radius: f32,
+}
+
+struct Scene {
+    items: Vec<Item>,
+    width: u32,
+    height: u32,
+}
+
+/// Which tiles are drawn. With the enemy side shown every non-empty tile is.
+/// Without it only the own rows count: the row of the topmost own (Player)
+/// tile and every row below it, and never an enemy tile; blocked and
+/// breakable tiles in those rows stay. Empty tiles (as faint outlines)
+/// additionally need `options.grid` and follow the same row rule.
+fn visible(team: &Team, options: &ViewOptions) -> Vec<(u8, Tile, (i32, i32))> {
+    let first_row = if options.enemy {
+        0
+    } else {
+        grid()
+            .iter()
+            .filter(|(id, _)| team.board.tile(*id).kind == TileKind::Player)
+            .map(|(_, pos)| pos.r)
+            .min()
+            .unwrap_or(0)
+    };
+    grid()
+        .iter()
+        .filter_map(|(id, pos)| {
+            let tile = team.board.tile(*id);
+            let shown = match tile.kind {
+                TileKind::Empty => options.grid,
+                TileKind::Enemy => options.enemy,
+                _ => true,
+            };
+            (shown && pos.r >= first_row).then_some((*id, tile, (pos.q, pos.r)))
+        })
+        .collect()
+}
+
+/// Extent of the items as (left, top, right, bottom); all zero without items.
+fn extent(items: &[Item]) -> (f32, f32, f32, f32) {
+    if items.is_empty() {
+        return (0.0, 0.0, 0.0, 0.0);
+    }
+    let fold = |f: &dyn Fn(&Item) -> f32, pick: fn(f32, f32) -> f32, start: f32| {
+        items.iter().map(f).fold(start, pick)
+    };
+    (
+        fold(&|i| i.center.0 - i.radius * SQRT3 / 2.0, f32::min, f32::MAX),
+        fold(&|i| i.center.1 - i.radius, f32::min, f32::MAX),
+        fold(&|i| i.center.0 + i.radius * SQRT3 / 2.0, f32::max, f32::MIN),
+        fold(&|i| i.center.1 + i.radius, f32::max, f32::MIN),
+    )
+}
+
+/// Positions everything. Artifacts stand beside the board: own at the
+/// bottom left, enemy at the top right; `inverted` turns it all by 180°.
+fn scene(team: &Team, options: &ViewOptions, footer: bool) -> Scene {
+    let mut items: Vec<Item> = visible(team, options)
+        .into_iter()
+        .map(|(id, tile, (q, r))| {
+            let (q, r) = (q as f32, r as f32);
+            Item {
+                kind: Kind::Tile { id, tile },
+                center: (HEX * SQRT3 * (q + r / 2.0), HEX * 1.5 * r),
+                radius: HEX,
+            }
+        })
+        .collect();
+    let (left, top, right, bottom) = extent(&items);
+    let art_apothem = ART_HEX * SQRT3 / 2.0;
+    let step = ART_HEX * 2.0 + 6.0;
+    let slots = |side: usize| -> Vec<Option<String>> {
+        team.artifacts[side]
+            .iter()
+            .filter(|slot| slot.is_some() || options.empty_artifacts)
+            .cloned()
+            .collect()
+    };
+    for (index, slot) in slots(0).into_iter().enumerate() {
+        items.push(Item {
+            kind: Kind::Artifact { slot },
+            center: (
+                left - 16.0 - art_apothem,
+                bottom - ART_HEX - index as f32 * step,
+            ),
+            radius: ART_HEX,
+        });
+    }
+    if options.enemy {
+        for (index, slot) in slots(1).into_iter().enumerate() {
+            items.push(Item {
+                kind: Kind::Artifact { slot },
+                center: (
+                    right + 16.0 + art_apothem,
+                    top + ART_HEX + index as f32 * step,
+                ),
+                radius: ART_HEX,
+            });
+        }
+    }
+    if options.inverted {
+        for item in &mut items {
+            item.center = (-item.center.0, -item.center.1);
+        }
+    }
+    let (min_x, min_y, max_x, max_y) = extent(&items);
+    for item in &mut items {
+        item.center = (
+            item.center.0 + MARGIN - min_x,
+            item.center.1 + MARGIN + TITLE_HEIGHT - min_y,
+        );
+    }
+    let footer = if footer { FOOTER } else { 0.0 };
+    Scene {
+        items,
+        width: (max_x - min_x + 2.0 * MARGIN).ceil() as u32,
+        height: (max_y - min_y + 2.0 * MARGIN + TITLE_HEIGHT + footer).ceil() as u32,
+    }
+}
+
+/// Fill (none for an empty tile) and frame of a tile.
+fn tile_style(tile: Tile, own: &PlayerStyle) -> (Option<Rgba<u8>>, Rgba<u8>) {
+    match tile.kind {
+        TileKind::Player => (
+            Some(BACKGROUNDS[own.background % BACKGROUNDS.len()]),
+            OUTLINES[own.outline % OUTLINES.len()],
+        ),
+        TileKind::Enemy => (Some(ENEMY_FILL), ENEMY_OUTLINE),
+        TileKind::Breakable => (Some(BREAKABLE_FILL), BREAKABLE_OUTLINE),
+        TileKind::Unbreakable => (Some(STONE_FILL), STONE_OUTLINE),
+        TileKind::Empty => (None, GRID_LINE),
+    }
+}
+
+fn draw_logo(image: &mut RgbaImage, logo: &Option<RgbaImage>) {
+    let Some(logo) = logo else {
+        return;
+    };
+    let width = (logo.width() * LOGO_HEIGHT / logo.height().max(1)).max(1);
+    let scaled = imageops::resize(logo, width, LOGO_HEIGHT, imageops::FilterType::Triangle);
+    let x = i64::from(image.width()) - i64::from(width) - MARGIN as i64;
+    let y = i64::from(image.height())
+        - i64::from(LOGO_HEIGHT)
+        - (FOOTER as i64 - i64::from(LOGO_HEIGHT)) / 2;
+    imageops::overlay(image, &scaled, x.max(0), y.max(0));
+}
+
+fn draw_title(image: &mut RgbaImage, title: &str) {
+    draw_text(image, MARGIN, MARGIN + TITLE_SIZE, TITLE_SIZE, title, LIGHT);
+}
+
+fn render_team(
+    team: &Team,
+    title: &str,
+    options: &ViewOptions,
+    style: &PlayerStyle,
+    pictures: &Pictures,
+    footer: bool,
+) -> RgbaImage {
+    let scene = scene(team, options, footer);
+    let mut image = RgbaImage::from_pixel(scene.width.max(1), scene.height.max(1), BACKGROUND);
+    let numbers = team.board.numbers();
+    draw_title(&mut image, title);
+    let apothem = HEX * SQRT3 / 2.0 - HEX_GAP / 2.0;
+    for item in &scene.items {
+        let center = item.center;
+        let Kind::Tile { id, tile } = &item.kind else {
+            continue;
+        };
+        let (fill, outline) = tile_style(*tile, style);
+        if let Some(fill) = fill {
+            hex_fill(&mut image, center, apothem, fill);
+        }
+        let ring = if fill.is_some() { RING } else { 2.0 };
+        hex_ring(&mut image, center, apothem, ring, outline);
+        let placed = team.units.get(id);
+        if let Some(placed) = placed {
+            let unit = (pictures.unit)(&placed.unit);
+            hex_fill(&mut image, center, apothem - RING, PLACEHOLDER);
+            match &unit.portrait {
+                Some(portrait) => hex_picture(&mut image, portrait, center, apothem - RING, true),
+                None => name_in_hex(&mut image, center, apothem - RING, &unit.name, 13.0),
+            }
+            hex_ring(&mut image, center, apothem, RING, outline);
+        }
+        if tile.hero_swap && matches!(tile.kind, TileKind::Player | TileKind::Enemy) {
+            swap_symbol(
+                &mut image,
+                (center.0 + apothem * 0.55, center.1 - HEX * 0.5),
+            );
+        }
+        if let Some(number) = numbers.get(id).filter(|_| options.numbers) {
+            let text = number.to_string();
+            if placed.is_some() {
+                let width = text_width(&text, 11.0) + 10.0;
+                let pill = (
+                    (center.0 - width / 2.0) as u32,
+                    (center.1 + HEX * 0.45) as u32,
+                    width as u32,
+                    16,
+                );
+                rounded_rect(&mut image, pill, 8.0, BADGE);
+                let baseline = center.1 + HEX * 0.45 + 12.5;
+                centered_text(&mut image, center.0, baseline, 11.0, &text, LIGHT);
+            } else {
+                let baseline = center.1 + HEX * 0.55;
+                centered_text(&mut image, center.0, baseline, 14.0, &text, MUTED);
+            }
+        }
+    }
+    draw_artifacts(&mut image, &scene, pictures);
+    if footer && !options.hide_logo {
+        draw_logo(&mut image, &pictures.logo);
+    }
+    image
+}
+
+fn draw_artifacts(image: &mut RgbaImage, scene: &Scene, pictures: &Pictures) {
+    let apothem = ART_HEX * SQRT3 / 2.0 - HEX_GAP / 2.0;
+    for item in &scene.items {
+        let Kind::Artifact { slot } = &item.kind else {
+            continue;
+        };
+        let center = item.center;
+        let Some(key) = slot else {
+            hex_ring(image, center, apothem, 2.0, GRID_LINE);
+            continue;
+        };
+        hex_fill(image, center, apothem, PANEL);
+        match (pictures.artifact)(key) {
+            Some(picture) => hex_picture(image, &picture, center, apothem - 2.0, false),
+            None => {
+                let name = artifacts()
+                    .iter()
+                    .find(|a| &a.key == key)
+                    .map_or(key.as_str(), |a| a.name.as_str());
+                name_in_hex(image, center, apothem, name, 10.0);
+            }
+        }
+        hex_ring(image, center, apothem, 2.0, FRAME_COLOR);
+    }
+}
+
+/// One team on its board. `title` is written on top. Ascension and EX level
+/// never show here.
+pub fn team_picture(
+    team: &Team,
+    title: &str,
+    options: &ViewOptions,
+    style: &PlayerStyle,
+    pictures: &Pictures,
+) -> RgbaImage {
+    render_team(team, title, options, style, pictures, true)
+}
+
+/// Every team that has something in it, up to five per row, each with its
+/// name ("Team A1") on top, in the order of `TEAM_NAMES`. `None` when all
+/// teams are empty. Options and style are those saved in `comp`.
+pub fn all_teams_picture(comp: &Comp, pictures: &Pictures) -> Option<RgbaImage> {
+    let cells: Vec<RgbaImage> = comp
+        .teams
+        .iter()
+        .zip(TEAM_NAMES)
+        .filter(|(team, _)| !team.is_empty())
+        .map(|(team, name)| {
+            let title = format!("Team {name}");
+            render_team(team, &title, &comp.options, &comp.style, pictures, false)
+        })
+        .collect();
+    let cell_width = cells.iter().map(RgbaImage::width).max()?;
+    let cell_height = cells.iter().map(RgbaImage::height).max()?;
+    let columns = cells.len().min(TEAMS_PER_ROW) as u32;
+    let rows = cells.len().div_ceil(TEAMS_PER_ROW) as u32;
+    let footer = if comp.options.hide_logo {
+        0
+    } else {
+        FOOTER as u32
+    };
+    let mut image = RgbaImage::from_pixel(
+        columns * cell_width,
+        rows * cell_height + footer,
+        BACKGROUND,
+    );
+    for (index, cell) in cells.iter().enumerate() {
+        let column = (index % TEAMS_PER_ROW) as u32;
+        let row = (index / TEAMS_PER_ROW) as u32;
+        let (x, y) = (column * cell_width, row * cell_height);
+        imageops::replace(&mut image, cell, i64::from(x), i64::from(y));
+    }
+    if !comp.options.hide_logo {
+        draw_logo(&mut image, &pictures.logo);
+    }
+    Some(image)
+}
+
+// ----------------------------------------------------------- ascension
+
+/// The units of a team in their numbering order: title, then a row of
+/// portraits (in hexes, or on cards when `card`; ten per row at most) with
+/// name, ascension badge and EX level. No board.
+pub fn ascension_picture(team: &Team, title: &str, card: bool, pictures: &Pictures) -> RgbaImage {
+    let numbers = team.board.numbers();
+    let mut ids: Vec<u8> = team.units.keys().copied().collect();
+    ids.sort_by_key(|id| numbers.get(id).copied().unwrap_or(u32::MAX));
+    let cell_width = TILE as f32 + 12.0;
+    let picture_height = if card {
+        TILE_HEIGHT as f32
+    } else {
+        ASC_HEX * 2.0
+    };
+    let cell_height = picture_height + 56.0;
+    let columns = ids.len().clamp(1, ROW_LIMIT);
+    let rows = ids.len().div_ceil(ROW_LIMIT).max(1);
+    let title_room = text_width(title, TITLE_SIZE) + 2.0 * MARGIN;
+    let width = (columns as f32 * cell_width + 2.0 * MARGIN)
+        .max(title_room)
+        .ceil() as u32;
+    let height = (rows as f32 * cell_height + 2.0 * MARGIN + TITLE_HEIGHT + FOOTER).ceil() as u32;
+    let mut image = RgbaImage::from_pixel(width, height, BACKGROUND);
+    draw_title(&mut image, title);
+    let row_start = (width as f32 - columns as f32 * cell_width) / 2.0;
+    for (index, id) in ids.iter().enumerate() {
+        let Some(placed) = team.units.get(id) else {
+            continue;
+        };
+        let unit = (pictures.unit)(&placed.unit);
+        let ascension = placed.ascension.as_deref();
+        let badge = ascension.and_then(tier_badge);
+        let gold = ascension.is_some_and(is_supreme_plus);
+        let x =
+            row_start + (index % ROW_LIMIT) as f32 * cell_width + (cell_width - TILE as f32) / 2.0;
+        let y = MARGIN + TITLE_HEIGHT + (index / ROW_LIMIT) as f32 * cell_height;
+        if card {
+            let hero = BoxHero {
+                name: unit.name,
+                portrait: unit.portrait,
+                supreme_plus: gold,
+                badge,
+                ex_level: placed.ex_level,
+                faction: String::new(),
+            };
+            draw_hero(&mut image, &hero, x as u32, y as u32);
+            continue;
+        }
+        let apothem = ASC_HEX * SQRT3 / 2.0;
+        let center = (x + TILE as f32 / 2.0, y + ASC_HEX);
+        hex_fill(&mut image, center, apothem, PLACEHOLDER);
+        match &unit.portrait {
+            Some(portrait) => hex_picture(&mut image, portrait, center, apothem - RING, true),
+            None => name_in_hex(&mut image, center, apothem - RING, &unit.name, 13.0),
+        }
+        let ring = if gold { GOLD } else { FRAME_COLOR };
+        hex_ring(&mut image, center, apothem, RING, ring);
+        if let Some(badge) = badge {
+            let width = text_width(badge, TEXT_SIZE).ceil() as u32 + 14;
+            rounded_rect(
+                &mut image,
+                (x as u32 + 4, y as u32 + 2, width, 22),
+                11.0,
+                BADGE,
+            );
+            let color = if gold { GOLD } else { LIGHT };
+            draw_text(&mut image, x + 11.0, y + 18.0, TEXT_SIZE, badge, color);
+        }
+        let baseline = y + ASC_HEX * 2.0 + 24.0;
+        draw_label(
+            &mut image,
+            &unit.name,
+            placed.ex_level,
+            (x, TILE as f32),
+            baseline,
+        );
+    }
+    draw_logo(&mut image, &pictures.logo);
+    image
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::comp::team::Placed;
+
+    fn pictures<'a>(
+        unit: &'a dyn Fn(&UnitId) -> UnitPicture,
+        artifact: &'a dyn Fn(&str) -> Option<RgbaImage>,
+    ) -> Pictures<'a> {
+        Pictures {
+            unit,
+            artifact,
+            logo: None,
+        }
+    }
+
+    fn named(id: &UnitId) -> UnitPicture {
+        let (UnitId::Hero(name) | UnitId::Special(name)) = id;
+        UnitPicture {
+            name: name.clone(),
+            portrait: None,
+        }
+    }
+
+    fn no_artifact(_: &str) -> Option<RgbaImage> {
+        None
+    }
+
+    fn placed(unit: &str, ascension: Option<&str>) -> Placed {
+        Placed {
+            unit: UnitId::Hero(unit.into()),
+            ascension: ascension.map(str::to_owned),
+            ex_level: ascension.map(|_| 10),
+        }
+    }
+
+    fn team_with_unit(ascension: Option<&str>) -> Team {
+        let mut team = Team::new();
+        team.units.insert(1, placed("Natsu Dragneel", ascension));
+        team
+    }
+
+    fn plain() -> ViewOptions {
+        ViewOptions {
+            enemy: true,
+            ..ViewOptions::default()
+        }
+    }
+
+    #[test]
+    fn only_the_player_side_is_drawn_without_enemy() {
+        let (unit, artifact) = (named, no_artifact);
+        let pictures = pictures(&unit, &artifact);
+        let team = Team::new();
+        let style = PlayerStyle::default();
+        let with = team_picture(&team, "Team A1", &plain(), &style, &pictures);
+        let without = team_picture(
+            &team,
+            "Team A1",
+            &ViewOptions {
+                enemy: false,
+                ..plain()
+            },
+            &style,
+            &pictures,
+        );
+        assert!(without.height() < with.height());
+    }
+
+    #[test]
+    fn a_unit_without_portrait_shows_its_name() {
+        let (unit, artifact) = (named, no_artifact);
+        let pictures = pictures(&unit, &artifact);
+        let options = plain();
+        let team = team_with_unit(None);
+        let image = team_picture(&team, "T", &options, &PlayerStyle::default(), &pictures);
+        let scene = scene(&team, &options, true);
+        let center = scene
+            .items
+            .iter()
+            .find_map(|item| match item.kind {
+                Kind::Tile { id: 1, .. } => Some(item.center),
+                _ => None,
+            })
+            .expect("tile 1");
+        let mut light = 0;
+        for y in (center.1 as u32 - 20)..(center.1 as u32 + 20) {
+            for x in (center.0 as u32 - 40)..(center.0 as u32 + 40) {
+                let pixel = image.get_pixel(x, y).0;
+                assert_ne!(pixel, BACKGROUND.0);
+                if pixel[0] > 150 && pixel[1] > 150 && pixel[2] > 150 {
+                    light += 1;
+                }
+            }
+        }
+        assert!(light > 20, "name text expected, found {light} light pixels");
+    }
+
+    #[test]
+    fn the_share_picture_never_shows_ascension() {
+        let (unit, artifact) = (named, no_artifact);
+        let pictures = pictures(&unit, &artifact);
+        let style = PlayerStyle::default();
+        let plain_team = team_picture(&team_with_unit(None), "T", &plain(), &style, &pictures);
+        let ascended = team_picture(
+            &team_with_unit(Some("Paragon 4")),
+            "T",
+            &plain(),
+            &style,
+            &pictures,
+        );
+        assert_eq!(plain_team.as_raw(), ascended.as_raw());
+        let card = ascension_picture(&team_with_unit(Some("Paragon 4")), "T", true, &pictures);
+        let card_plain = ascension_picture(&team_with_unit(None), "T", true, &pictures);
+        assert_ne!(card.as_raw(), card_plain.as_raw());
+    }
+
+    fn comp_with(teams: usize) -> Comp {
+        let mut comp = Comp::new();
+        for team in comp.teams.iter_mut().take(teams) {
+            team.units.insert(1, placed("Natsu", None));
+        }
+        comp
+    }
+
+    #[test]
+    fn all_teams_wrap_after_five() {
+        let (unit, artifact) = (named, no_artifact);
+        let pictures = pictures(&unit, &artifact);
+        let five = all_teams_picture(&comp_with(5), &pictures).unwrap();
+        let fifteen = all_teams_picture(&comp_with(15), &pictures).unwrap();
+        let single = team_picture(
+            &Team::new(),
+            "Team A1",
+            &ViewOptions::default(),
+            &PlayerStyle::default(),
+            &pictures,
+        );
+        assert_eq!(fifteen.width(), five.width());
+        assert_eq!(five.width() % 5, 0);
+        assert!(five.width() >= 5 * single.width() - 5 * 40);
+        let row = (five.height() - FOOTER as u32) as f32;
+        let three_rows = (fifteen.height() - FOOTER as u32) as f32;
+        assert!((three_rows - 3.0 * row).abs() < 1.0);
+    }
+
+    #[test]
+    fn an_empty_comp_has_no_all_teams_picture() {
+        let (unit, artifact) = (named, no_artifact);
+        let pictures = pictures(&unit, &artifact);
+        assert!(all_teams_picture(&Comp::new(), &pictures).is_none());
+    }
+
+    #[test]
+    fn inverting_keeps_the_size() {
+        let (unit, artifact) = (named, no_artifact);
+        let pictures = pictures(&unit, &artifact);
+        let style = PlayerStyle::default();
+        let team = team_with_unit(None);
+        let normal = team_picture(&team, "T", &plain(), &style, &pictures);
+        let turned = team_picture(
+            &team,
+            "T",
+            &ViewOptions {
+                inverted: true,
+                ..plain()
+            },
+            &style,
+            &pictures,
+        );
+        assert_eq!(normal.dimensions(), turned.dimensions());
+        assert_ne!(normal.as_raw(), turned.as_raw());
+    }
+
+    /// Writes a sample picture to `ADBHELPER_SAMPLE_PICTURE` for a look.
+    #[test]
+    #[ignore = "writes a file for a visual check"]
+    fn sample_comp_picture() {
+        let path = std::env::var("ADBHELPER_SAMPLE_PICTURE").expect("ADBHELPER_SAMPLE_PICTURE");
+        let (unit, artifact) = (named, no_artifact);
+        let mut pictures = pictures(&unit, &artifact);
+        pictures.logo = load_logo();
+        let mut team = Team::new();
+        let names = ["Natsu Dragneel", "Lucy", "Gray Fullbuster", "Erza", "Wendy"];
+        for (index, name) in names.iter().enumerate() {
+            team.units
+                .insert(index as u8 * 2 + 1, placed(name, Some("Paragon 4")));
+        }
+        team.units.insert(
+            44,
+            Placed {
+                unit: UnitId::Special("zanie-turret".into()),
+                ascension: None,
+                ex_level: None,
+            },
+        );
+        team.artifacts[0][0] = Some("blazing".into());
+        let options = ViewOptions {
+            enemy: true,
+            grid: true,
+            ..ViewOptions::default()
+        };
+        let style = PlayerStyle {
+            background: 1,
+            outline: 5,
+        };
+        let board = team_picture(&team, "Team A1", &options, &style, &pictures);
+        let row = ascension_picture(&team, "Team A1", false, &pictures);
+        let mut sheet = RgbaImage::from_pixel(
+            board.width().max(row.width()),
+            board.height() + row.height(),
+            BACKGROUND,
+        );
+        imageops::replace(&mut sheet, &board, 0, 0);
+        imageops::replace(&mut sheet, &row, 0, i64::from(board.height()));
+        sheet.save(path).expect("save");
+    }
+}
