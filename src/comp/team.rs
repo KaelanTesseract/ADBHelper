@@ -6,12 +6,16 @@ use serde::{Deserialize, Serialize};
 
 use super::board::{Board, Brush, Side};
 use super::data::{maps, MapPreset};
+use crate::localization::tr;
 
 pub const MAX_HEROES_PER_SIDE: usize = 5;
 
-pub const TEAM_NAMES: [&str; 15] = [
-    "A1", "A2", "A3", "A4", "A5", "B1", "B2", "B3", "B4", "B5", "C1", "C2", "C3", "C4", "C5",
-];
+/// Most teams one comp can hold; "+" is off there.
+pub const MAX_TEAMS: usize = 30;
+/// Longest team name, in characters.
+pub const MAX_NAME_CHARS: usize = 40;
+/// Longest team comment, in characters.
+pub const MAX_COMMENT_CHARS: usize = 500;
 
 const DEFAULT_MAP: &str = "arena1";
 
@@ -40,6 +44,10 @@ pub enum PlaceError {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Team {
+    /// Shown on the tab and as the picture title; plain text once set.
+    pub name: String,
+    /// Free text under the picture title; empty draws nothing.
+    pub comment: String,
     pub map: String,
     pub board: Board,
     pub units: BTreeMap<u8, Placed>,
@@ -71,6 +79,8 @@ fn side_index(side: Side) -> usize {
 impl Team {
     pub fn new() -> Team {
         let mut team = Team {
+            name: String::new(),
+            comment: String::new(),
             map: String::new(),
             board: Board::default(),
             units: BTreeMap::new(),
@@ -173,8 +183,49 @@ impl Team {
         self.units.clear();
     }
 
+    /// Units, artifacts and map back to the start; name and comment stay.
     pub fn clear_all(&mut self) {
-        *self = Team::new();
+        let name = std::mem::take(&mut self.name);
+        let comment = std::mem::take(&mut self.comment);
+        *self = Team {
+            name,
+            comment,
+            ..Team::new()
+        };
+    }
+
+    /// The name for tabs and titles; an empty name falls back to the default
+    /// name of position `index`.
+    pub fn title(&self, index: usize) -> String {
+        match self.name.trim() {
+            "" => default_team_name(index + 1),
+            name => name.to_owned(),
+        }
+    }
+
+    /// A file name stem from the name: letters, digits, `-` and `_`; spaces
+    /// and dots become `-`. Falls back to `team-N` when nothing usable is
+    /// left or the stem is a reserved Windows device name.
+    pub fn file_stem(&self, index: usize) -> String {
+        let mut stem = String::new();
+        for c in self.name.trim().chars() {
+            if c.is_alphanumeric() || c == '_' || c == '-' {
+                stem.push(c);
+            } else if !stem.ends_with('-') {
+                stem.push('-');
+            }
+        }
+        let stem = stem.trim_matches('-');
+        let upper = stem.to_uppercase();
+        let reserved = ["CON", "PRN", "AUX", "NUL"].contains(&upper.as_str())
+            || ((upper.starts_with("COM") || upper.starts_with("LPT"))
+                && upper.chars().count() == 4
+                && upper.ends_with(|c: char| c.is_ascii_digit()));
+        if stem.is_empty() || reserved {
+            format!("team-{}", index + 1)
+        } else {
+            stem.to_owned()
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -231,13 +282,52 @@ impl Default for Comp {
     }
 }
 
+/// "Team N" in the current language.
+pub fn default_team_name(number: usize) -> String {
+    tr!("comp-team-default-name", number = number)
+}
+
 impl Comp {
+    /// One empty team.
     pub fn new() -> Comp {
-        Comp {
-            teams: (0..TEAM_NAMES.len()).map(|_| Team::new()).collect(),
+        let mut comp = Comp {
+            teams: Vec::new(),
             options: ViewOptions::default(),
             style: PlayerStyle::default(),
+        };
+        comp.add_team();
+        comp
+    }
+
+    /// The default name with the lowest number no team uses yet.
+    pub fn next_default_name(&self) -> String {
+        (1..)
+            .map(default_team_name)
+            .find(|name| self.teams.iter().all(|team| team.name.trim() != name))
+            .expect("some number is free")
+    }
+
+    /// Appends a new empty team with the next default name; its index, or
+    /// `None` at `MAX_TEAMS`.
+    pub fn add_team(&mut self) -> Option<usize> {
+        if self.teams.len() >= MAX_TEAMS {
+            return None;
         }
+        let team = Team {
+            name: self.next_default_name(),
+            ..Team::new()
+        };
+        self.teams.push(team);
+        Some(self.teams.len() - 1)
+    }
+
+    /// Removes a team; the last remaining team never goes.
+    pub fn remove_team(&mut self, index: usize) -> bool {
+        if self.teams.len() <= 1 || index >= self.teams.len() {
+            return false;
+        }
+        self.teams.remove(index);
+        true
     }
 
     /// Hero ids that stand in more than one team; special units never count.
@@ -371,7 +461,9 @@ mod tests {
     #[test]
     fn duplicates_across_teams_count_heroes_only() {
         let mut comp = Comp::new();
-        assert_eq!(comp.teams.len(), 15);
+        assert_eq!(comp.teams.len(), 1);
+        comp.add_team();
+        comp.add_team();
         comp.teams[0].place(1, hero("a")).unwrap();
         comp.teams[1].place(1, hero("a")).unwrap();
         comp.teams[0].place(2, UnitId::Special("s".into())).unwrap();
@@ -406,6 +498,8 @@ mod tests {
     #[test]
     fn clearing_all_units_also_empties_artifacts_but_keeps_maps() {
         let mut comp = Comp::new();
+        comp.add_team();
+        comp.add_team();
         comp.teams[2].set_map("arena2");
         comp.teams[2].set_artifact(Side::Player, 0, Some("x".into()));
         let tile = tiles_of(&comp.teams[2], Side::Player)[0];
@@ -413,5 +507,67 @@ mod tests {
         comp.clear_all_units();
         assert!(comp.teams[2].is_empty());
         assert_eq!(comp.teams[2].map, "arena2");
+    }
+
+    #[test]
+    fn a_new_comp_has_one_team_and_teams_get_free_default_names() {
+        let mut comp = Comp::new();
+        assert_eq!(comp.teams.len(), 1);
+        assert_eq!(comp.teams[0].name, "Team 1");
+        assert_eq!(comp.add_team(), Some(1));
+        assert_eq!(comp.teams[1].name, "Team 2");
+        comp.teams[0].name = "Push".into();
+        assert_eq!(comp.add_team(), Some(2));
+        assert_eq!(comp.teams[2].name, "Team 1");
+    }
+
+    #[test]
+    fn teams_stop_at_the_limit_and_the_last_one_stays() {
+        let mut comp = Comp::new();
+        while comp.add_team().is_some() {}
+        assert_eq!(comp.teams.len(), MAX_TEAMS);
+        assert!(!comp.remove_team(MAX_TEAMS));
+        comp.teams[3].name = "keep".into();
+        assert!(comp.remove_team(2));
+        assert_eq!(comp.teams[2].name, "keep");
+        while comp.teams.len() > 1 {
+            assert!(comp.remove_team(0));
+        }
+        assert!(!comp.remove_team(0));
+        assert_eq!(comp.teams.len(), 1);
+    }
+
+    #[test]
+    fn clearing_a_team_keeps_its_name_and_comment() {
+        let mut team = Team::new();
+        team.name = "Push".into();
+        team.comment = "Burst first".into();
+        team.place(1, hero("a")).unwrap();
+        team.clear_all();
+        assert!(team.is_empty());
+        assert_eq!(
+            (team.name.as_str(), team.comment.as_str()),
+            ("Push", "Burst first")
+        );
+    }
+
+    #[test]
+    fn file_names_come_from_the_team_name() {
+        let named = |name: &str| Team {
+            name: name.into(),
+            ..Team::new()
+        };
+        assert_eq!(named("Team 2").file_stem(1), "Team-2");
+        assert_eq!(named("  A1 ").file_stem(0), "A1");
+        assert_eq!(
+            named("Böse: Angriff / v2.0").file_stem(0),
+            "Böse-Angriff-v2-0"
+        );
+        assert_eq!(named("<>:\"/\\|?*").file_stem(4), "team-5");
+        assert_eq!(named("").file_stem(2), "team-3");
+        assert_eq!(named("con").file_stem(0), "team-1");
+        assert_eq!(named("COM1").file_stem(6), "team-7");
+        assert_eq!(named("").title(2), "Team 3");
+        assert_eq!(named(" Push ").title(2), "Push");
     }
 }

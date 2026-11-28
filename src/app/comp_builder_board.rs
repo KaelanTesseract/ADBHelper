@@ -7,7 +7,7 @@ use super::comp_builder_tools::artifact_at;
 use super::*;
 use crate::comp::board::Side;
 use crate::comp::data::artifacts;
-use crate::comp::{TileKind, TEAM_NAMES};
+use crate::comp::{TileKind, MAX_COMMENT_CHARS, MAX_NAME_CHARS};
 use crate::comp_image::{self, Kind};
 use crate::design_system::RadiusTokens;
 
@@ -223,19 +223,7 @@ enum Action {
 
 impl CompBuilder {
     pub(super) fn show_board(&mut self, ui: &mut egui::Ui) {
-        let team_name = TEAM_NAMES[self.team];
-        ui.horizontal(|ui| {
-            ui.heading(
-                egui::RichText::new(tr!("comp-team-title", name = team_name))
-                    .color(ColorTokens::TEXT_PRIMARY),
-            );
-            ui.label(
-                egui::RichText::new(super::comp_builder::map_name(
-                    &self.comp.teams[self.team].map,
-                ))
-                .color(ColorTokens::TEXT_SECONDARY),
-            );
-        });
+        self.team_text(ui);
         let options = &mut self.comp.options;
         ui.horizontal_wrapped(|ui| {
             ui.checkbox(&mut options.grid, tr!("comp-grid"));
@@ -250,6 +238,39 @@ impl CompBuilder {
         self.board(ui, size.max(egui::vec2(100.0, 100.0)));
         ui.add_space(SpaceTokens::SM);
         self.board_tools(ui);
+    }
+
+    /// Name and comment of the shown team, above its board.
+    fn team_text(&mut self, ui: &mut egui::Ui) {
+        let team = &mut self.comp.teams[self.team];
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut team.name)
+                    .id_salt("comp-team-name")
+                    .char_limit(MAX_NAME_CHARS)
+                    .hint_text(tr!("comp-team-name-hint"))
+                    .font(egui::TextStyle::Heading)
+                    .desired_width(360.0),
+            );
+            ui.label(
+                egui::RichText::new(super::comp_builder::map_name(&team.map))
+                    .color(ColorTokens::TEXT_SECONDARY),
+            );
+        });
+        let line = ui.text_style_height(&egui::TextStyle::Body);
+        egui::ScrollArea::vertical()
+            .id_salt("comp-team-comment")
+            .max_height(4.0 * line + 2.0 * SpaceTokens::SM)
+            .show(ui, |ui| {
+                ui.add(
+                    egui::TextEdit::multiline(&mut team.comment)
+                        .id_salt("comp-team-comment-text")
+                        .char_limit(MAX_COMMENT_CHARS)
+                        .hint_text(tr!("comp-team-comment-hint"))
+                        .desired_rows(2)
+                        .desired_width(f32::INFINITY),
+                );
+            });
     }
 
     /// The hexes of the current team in `size`, with clicks and dragging.

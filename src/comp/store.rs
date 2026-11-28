@@ -1,12 +1,19 @@
-//! `comps.json`: all fifteen teams, the view options and the player style.
+//! `comps.json`: the teams with their names and comments, the view options
+//! and the player style.
 
 use std::collections::BTreeSet;
 use std::path::Path;
 
 use super::data::{maps, special_units};
-use super::team::{Comp, Team, UnitId, TEAM_NAMES};
+use super::team::{Comp, Team, UnitId, MAX_COMMENT_CHARS, MAX_NAME_CHARS};
 
 const FILE: &str = "comps.json";
+
+/// The fixed tabs of files from before named teams; a migrated team is
+/// named after the tab it stood on.
+const OLD_TABS: [&str; 15] = [
+    "A1", "A2", "A3", "A4", "A5", "B1", "B2", "B3", "B4", "B5", "C1", "C2", "C3", "C4", "C5",
+];
 
 /// What reading `comps.json` gave.
 #[derive(Debug)]
@@ -83,28 +90,83 @@ pub fn to_bytes(comp: &Comp) -> Result<Vec<u8>, String> {
 
 /// Reads a comp and repairs it: unknown maps become `arena1`, artifact lists
 /// get the slot count of the map, units on tiles that are no longer side
-/// tiles or with unknown ids are dropped, and the 15 teams are padded or cut.
-/// Heroes beyond five per side or twice in a team lose out in tile order.
+/// tiles or with unknown ids are dropped, and names and comments are cut to
+/// their limits. Heroes beyond five per side or twice in a team lose out in
+/// tile order. The saved teams stay as they are; no team at all gives one
+/// new team.
+///
+/// A file from before named teams (no team has a `name`) had fifteen fixed
+/// tabs: only the teams with units, artifacts or another map than `arena1`
+/// are kept, in their order and named after their tab ("A1", "B3", ...).
 ///
 /// If `known_heroes` is empty (fresh install, no hero database yet) there is
 /// nothing to check against, so every hero unit is kept.
 pub fn parse(bytes: &[u8], known_heroes: &BTreeSet<String>) -> Result<Comp, String> {
     let mut comp: Comp = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+    if is_old_file(bytes) {
+        comp.teams = migrate(std::mem::take(&mut comp.teams));
+    }
     let specials: BTreeSet<&str> = special_units().iter().map(|s| s.key.as_str()).collect();
     comp.teams = comp
         .teams
         .into_iter()
-        .take(TEAM_NAMES.len())
         .map(|team| normalize(team, known_heroes, &specials))
         .collect();
-    while comp.teams.len() < TEAM_NAMES.len() {
-        comp.teams.push(Team::new());
+    if comp.teams.is_empty() {
+        comp.add_team();
     }
     Ok(comp)
 }
 
+/// The file has teams and none of them has a `name`: written before teams
+/// had names.
+fn is_old_file(bytes: &[u8]) -> bool {
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(bytes) else {
+        return false;
+    };
+    value
+        .get("teams")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|teams| {
+            !teams.is_empty() && teams.iter().all(|team| team.get("name").is_none())
+        })
+}
+
+/// Keeps the used teams of an old file, named after their tab. A team with
+/// units always stays, even with units that are dropped later. Nothing used
+/// gives no team; `parse` then adds one with the default name.
+fn migrate(teams: Vec<Team>) -> Vec<Team> {
+    teams
+        .into_iter()
+        .enumerate()
+        .filter(|(_, team)| {
+            !team.units.is_empty()
+                || team.artifacts.iter().flatten().any(Option::is_some)
+                || team.map != "arena1"
+        })
+        .map(|(index, team)| Team {
+            name: OLD_TABS
+                .get(index)
+                .map_or_else(|| format!("team-{}", index + 1), |tab| (*tab).to_owned()),
+            ..team
+        })
+        .collect()
+}
+
+/// At most `limit` characters.
+fn cut(text: String, limit: usize) -> String {
+    match text.char_indices().nth(limit) {
+        Some((end, _)) => text[..end].to_owned(),
+        None => text,
+    }
+}
+
 fn normalize(loaded: Team, known_heroes: &BTreeSet<String>, specials: &BTreeSet<&str>) -> Team {
-    let mut team = Team::new();
+    let mut team = Team {
+        name: cut(loaded.name, MAX_NAME_CHARS),
+        comment: cut(loaded.comment, MAX_COMMENT_CHARS),
+        ..Team::new()
+    };
     let preset_key = maps()
         .iter()
         .find(|m| m.key == loaded.map)
@@ -145,6 +207,12 @@ mod tests {
         let mut comp = Comp::new();
         comp.options.grid = true;
         comp.style.outline = 2;
+        comp.add_team();
+        comp.add_team();
+        comp.add_team();
+        comp.teams[3].name = "Push".into();
+        comp.teams[3].comment = "Burst first\nthen the healer".into();
+        comp.teams[1].name = String::new();
         comp.teams[3].set_map("double-artifacts");
         comp.teams[3].place(1, UnitId::Hero("a".into())).unwrap();
         comp.teams[3].units.get_mut(&1).unwrap().ascension = Some("Mythic+".into());
@@ -163,20 +231,84 @@ mod tests {
             &heroes(&[]),
         )
         .unwrap();
-        assert_eq!(comp.teams.len(), 15);
+        assert_eq!(comp.teams.len(), 1);
         assert_eq!(comp.teams[0].map, "arena1");
         assert_eq!(comp.teams[0].artifacts[0].len(), 1);
         assert!(comp.options.numbers && !comp.options.grid);
     }
 
     #[test]
-    fn too_many_teams_are_cut() {
-        let bytes = serde_json::to_vec(&Comp {
-            teams: vec![Team::new(); 20],
-            ..Comp::new()
-        })
+    fn saved_teams_are_kept_as_they_are() {
+        let mut comp = Comp::new();
+        for _ in 0..19 {
+            comp.add_team();
+        }
+        let bytes = to_bytes(&comp).unwrap();
+        let loaded = parse(&bytes, &heroes(&[])).unwrap();
+        assert_eq!(loaded.teams.len(), 20);
+        assert_eq!(loaded.teams[19].name, "Team 20");
+        let empty = parse(br#"{"teams":[]}"#, &heroes(&[])).unwrap();
+        assert_eq!(empty.teams.len(), 1);
+        assert_eq!(empty.teams[0].name, "Team 1");
+    }
+
+    #[test]
+    fn names_and_comments_are_cut_to_their_limits() {
+        let mut comp = Comp::new();
+        comp.teams[0].name = "ä".repeat(60);
+        comp.teams[0].comment = "x".repeat(900);
+        let loaded = parse(&to_bytes(&comp).unwrap(), &heroes(&[])).unwrap();
+        assert_eq!(loaded.teams[0].name.chars().count(), MAX_NAME_CHARS);
+        assert_eq!(loaded.teams[0].comment.chars().count(), MAX_COMMENT_CHARS);
+    }
+
+    /// A file of the fifteen fixed tabs, without names.
+    fn old_file(used: &[(usize, &str)]) -> Vec<u8> {
+        let mut json = serde_json::to_value(Comp::new()).unwrap();
+        let blank = {
+            let mut team = serde_json::to_value(Team::new()).unwrap();
+            let fields = team.as_object_mut().unwrap();
+            fields.remove("name");
+            fields.remove("comment");
+            team
+        };
+        json["teams"] = serde_json::Value::Array(vec![blank; 15]);
+        for (index, what) in used {
+            match *what {
+                "unit" => {
+                    json["teams"][index]["units"]["1"] =
+                        serde_json::json!({"unit": {"Hero": "gone"}})
+                }
+                "map" => json["teams"][index]["map"] = "arena2".into(),
+                "artifact" => json["teams"][index]["artifacts"][0][0] = "x".into(),
+                _ => unreachable!(),
+            }
+        }
+        json.to_string().into_bytes()
+    }
+
+    #[test]
+    fn an_old_file_keeps_only_its_used_teams_named_after_their_tab() {
+        let loaded = parse(&old_file(&[(2, "unit"), (7, "unit")]), &heroes(&["a"])).unwrap();
+        let names: Vec<&str> = loaded.teams.iter().map(|t| t.name.as_str()).collect();
+        // The unit's hero is unknown and dropped, the team stays all the same.
+        assert_eq!(names, ["A3", "B3"]);
+        assert!(loaded.teams.iter().all(|t| t.comment.is_empty()));
+        let loaded = parse(
+            &old_file(&[(0, "map"), (14, "artifact"), (9, "unit")]),
+            &heroes(&[]),
+        )
         .unwrap();
-        assert_eq!(parse(&bytes, &heroes(&[])).unwrap().teams.len(), 15);
+        let names: Vec<&str> = loaded.teams.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, ["A1", "B5", "C5"]);
+        assert_eq!(loaded.teams[0].map, "arena2");
+        assert_eq!(loaded.teams[1].units.len(), 1);
+        let loaded = parse(&old_file(&[]), &heroes(&[])).unwrap();
+        assert_eq!(loaded.teams.len(), 1);
+        assert_eq!(loaded.teams[0].name, "Team 1");
+        // Once saved, the names are there and nothing is migrated again.
+        let again = parse(&to_bytes(&loaded).unwrap(), &heroes(&[])).unwrap();
+        assert_eq!(again, loaded);
     }
 
     #[test]

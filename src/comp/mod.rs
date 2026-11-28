@@ -8,5 +8,6 @@ pub mod team;
 pub use board::{Brush, Tile, TileKind};
 
 pub use team::{
-    Comp, PlaceError, PlayerStyle, Team, UnitId, ViewOptions, MAX_HEROES_PER_SIDE, TEAM_NAMES,
+    Comp, PlaceError, PlayerStyle, Team, UnitId, ViewOptions, MAX_COMMENT_CHARS,
+    MAX_HEROES_PER_SIDE, MAX_NAME_CHARS, MAX_TEAMS,
 };

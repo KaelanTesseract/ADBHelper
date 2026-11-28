@@ -1,12 +1,13 @@
-//! The Comp Builder tab: fifteen arena teams on their hex boards, the unit
-//! list on the right and the tools on the left (`comp_builder_tools`).
+//! The Comp Builder tab: the arena teams (one tab each, "+" adds one) on
+//! their hex boards, the unit list on the right and the tools on the left
+//! (`comp_builder_tools`).
 
 use super::*;
 use crate::afk_journey::progression::hero_db::{HeroDatabase, HeroRecord, Skill};
 use crate::afk_journey::progression::hero_portraits;
 use crate::comp::board::Side;
 use crate::comp::data::{maps, special_units};
-use crate::comp::{store, Brush, Comp, PlaceError, UnitId, MAX_HEROES_PER_SIDE, TEAM_NAMES};
+use crate::comp::{store, Brush, Comp, PlaceError, UnitId, MAX_HEROES_PER_SIDE, MAX_TEAMS};
 use crate::design_system::RadiusTokens;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -75,7 +76,7 @@ pub(super) enum Drag {
 #[derive(Default)]
 pub(super) struct CompBuilder {
     pub(super) comp: Comp,
-    /// Index into `TEAM_NAMES`.
+    /// Index of the shown team in `comp.teams`.
     pub(super) team: usize,
     pub(super) selected_unit: Option<UnitId>,
     pub(super) selected_tile: Option<u8>,
@@ -115,6 +116,9 @@ pub(super) struct CompBuilder {
     pub(super) presets_open: bool,
     pub(super) customize_open: bool,
     pub(super) confirm_clear_team: bool,
+    /// Team waiting for "Remove team" to be confirmed (it has units or
+    /// artifacts).
+    confirm_remove_team: Option<usize>,
     /// Folder of the last saved picture, for "Open folder".
     pub(super) saved_folder: Option<std::path::PathBuf>,
 }
@@ -245,6 +249,7 @@ impl CompBuilder {
             });
             self.loaded = true;
         }
+        self.team = self.team.min(self.comp.teams.len().saturating_sub(1));
         if !self.units_loaded {
             self.load_units(context);
             self.units_loaded = true;
@@ -445,6 +450,62 @@ impl CompBuilder {
         }
     }
 
+    /// Shows another team; selections of the old one end.
+    fn switch_team(&mut self, index: usize) {
+        if self.team != index {
+            self.team = index;
+            self.selected_tile = None;
+            self.selected_artifact = None;
+            self.skill_window = None;
+        }
+    }
+
+    /// "+": a new team with the next default name, shown at once.
+    pub(super) fn add_team(&mut self) {
+        if let Some(index) = self.comp.add_team() {
+            self.switch_team(index);
+        }
+    }
+
+    /// "×" on a tab: teams with something in them ask first.
+    fn ask_remove_team(&mut self, index: usize) {
+        match self.comp.teams.get(index) {
+            Some(team) if !team.is_empty() => self.confirm_remove_team = Some(index),
+            Some(_) => self.remove_team(index),
+            None => {}
+        }
+    }
+
+    /// Removes a team (never the last one). The shown team stays the same
+    /// team where it can; the skill window follows its team or closes.
+    pub(super) fn remove_team(&mut self, index: usize) {
+        if !self.comp.remove_team(index) {
+            return;
+        }
+        let last = self.comp.teams.len() - 1;
+        if self.team == index {
+            self.team = index.min(last);
+            self.selected_tile = None;
+            self.selected_artifact = None;
+        } else if self.team > index {
+            self.team -= 1;
+        }
+        let on_board = self.skill_window.as_mut().and_then(|w| w.on_board.as_mut());
+        let close = match on_board {
+            Some((team, _)) if *team == index => true,
+            Some((team, _)) => {
+                if *team > index {
+                    *team -= 1;
+                }
+                false
+            }
+            None => false,
+        };
+        if close {
+            self.skill_window = None;
+        }
+    }
+
     fn header(&mut self, ui: &mut egui::Ui) {
         self.keep_view_valid();
         let any_units = self.any_units();
@@ -485,10 +546,12 @@ impl CompBuilder {
             }
         });
         ui.add_space(SpaceTokens::XS);
+        let (mut open, mut remove, mut add) = (None, None, false);
+        let removable = self.comp.teams.len() > 1;
         ui.horizontal_wrapped(|ui| {
-            for (index, name) in TEAM_NAMES.iter().enumerate() {
-                let filled = !self.comp.teams[index].units.is_empty();
-                let mut text = egui::RichText::new(*name);
+            for (index, team) in self.comp.teams.iter().enumerate() {
+                let filled = !team.units.is_empty();
+                let mut text = egui::RichText::new(team.title(index));
                 if filled {
                     text = text.color(ColorTokens::GLOW).strong();
                 }
@@ -500,14 +563,73 @@ impl CompBuilder {
                     let dot = response.rect.right_top() + egui::vec2(-6.0, 6.0);
                     ui.painter().circle_filled(dot, 2.5, ColorTokens::GLOW);
                 }
-                if response.clicked() && self.team != index {
-                    self.team = index;
-                    self.selected_tile = None;
-                    self.selected_artifact = None;
-                    self.skill_window = None;
+                if response.clicked() {
+                    open = Some(index);
+                }
+                if self.team == index {
+                    let close = ui
+                        .add_enabled(
+                            removable,
+                            egui::Button::new("×")
+                                .small()
+                                .min_size(egui::vec2(SizeTokens::ROW * 0.8, SizeTokens::ROW)),
+                        )
+                        .on_hover_text(tr!("comp-remove-team"))
+                        .on_disabled_hover_text(tr!("comp-remove-team-last"));
+                    if close.clicked() {
+                        remove = Some(index);
+                    }
                 }
             }
+            let can_add = self.comp.teams.len() < MAX_TEAMS;
+            add = ui
+                .add_enabled(
+                    can_add,
+                    egui::Button::new("+").min_size(egui::vec2(SizeTokens::ROW, SizeTokens::ROW)),
+                )
+                .on_hover_text(tr!("comp-add-team"))
+                .on_disabled_hover_text(tr!("comp-add-team-limit", max = MAX_TEAMS))
+                .clicked();
         });
+        if let Some(index) = open {
+            self.switch_team(index);
+        }
+        if let Some(index) = remove {
+            self.ask_remove_team(index);
+        }
+        if add {
+            self.add_team();
+        }
+    }
+
+    /// Asks before a team with units or artifacts goes.
+    fn confirm_remove_team(&mut self, context: &egui::Context) {
+        let Some(index) = self.confirm_remove_team else {
+            return;
+        };
+        let Some(team) = self.comp.teams.get(index) else {
+            self.confirm_remove_team = None;
+            return;
+        };
+        let name = team.title(index);
+        let (mut yes, mut cancel) = (false, false);
+        let response = egui::Modal::new(egui::Id::unique("comp-remove-team"))
+            .frame(design_system::panel_frame())
+            .show(context, |ui| {
+                ui.set_width(420.0);
+                ui.label(tr!("comp-remove-team-question", name = name));
+                ui.add_space(SpaceTokens::MD);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    yes = ui.button(tr!("comp-remove-team-yes")).clicked();
+                    cancel = ui.button(tr!("comp-cancel")).clicked();
+                });
+            });
+        if yes {
+            self.remove_team(index);
+        }
+        if yes || cancel || response.should_close() {
+            self.confirm_remove_team = None;
+        }
     }
 
     fn confirm_clear_all(&mut self, context: &egui::Context) {
@@ -833,6 +955,7 @@ impl PlayerApp {
         builder.skill_window(ui.ctx());
         builder.confirm_clear_all(ui.ctx());
         builder.confirm_clear_team(ui.ctx());
+        builder.confirm_remove_team(ui.ctx());
         builder.presets_window(ui.ctx());
         builder.customize_window(ui.ctx());
         builder.paint_drag(ui.ctx());
@@ -1069,16 +1192,87 @@ mod tests {
             ..CompBuilder::default()
         };
         let tile = (0..=u8::MAX)
-            .find(|tile| builder.comp.teams[3].board.side(*tile).is_some())
+            .find(|tile| builder.comp.teams[0].board.side(*tile).is_some())
             .unwrap();
-        builder.comp.teams[3]
+        builder.comp.teams[0]
             .place(tile, UnitId::Hero("thoran".into()))
             .unwrap();
         builder.keep_view_valid();
         assert!(builder.view == View::Ascensions);
-        builder.comp.teams[3].units.clear();
+        builder.comp.teams[0].units.clear();
         builder.keep_view_valid();
         assert!(builder.view == View::Formations);
+    }
+
+    #[test]
+    fn adding_a_team_shows_it_and_stops_at_the_limit() {
+        let mut builder = CompBuilder {
+            selected_tile: Some(3),
+            ..CompBuilder::default()
+        };
+        builder.add_team();
+        assert_eq!((builder.comp.teams.len(), builder.team), (2, 1));
+        assert_eq!(builder.comp.teams[1].name, "Team 2");
+        assert_eq!(builder.selected_tile, None);
+        while builder.comp.teams.len() < MAX_TEAMS {
+            builder.add_team();
+        }
+        builder.team = 0;
+        builder.add_team();
+        assert_eq!((builder.comp.teams.len(), builder.team), (MAX_TEAMS, 0));
+    }
+
+    #[test]
+    fn removing_a_team_keeps_the_shown_team_and_the_skill_window_in_step() {
+        let mut builder = CompBuilder::default();
+        for _ in 0..3 {
+            builder.add_team();
+        }
+        // Showing team 3 (Team 4), skill window on team 2.
+        builder.team = 3;
+        builder.skill_window = Some(SkillWindow {
+            unit: UnitId::Hero("a".into()),
+            on_board: Some((2, 5)),
+        });
+        builder.remove_team(0);
+        assert_eq!(builder.team, 2);
+        assert_eq!(builder.comp.teams[builder.team].name, "Team 4");
+        assert_eq!(
+            builder.skill_window.as_ref().unwrap().on_board,
+            Some((1, 5))
+        );
+        // The window's own team goes: it closes.
+        builder.remove_team(1);
+        assert!(builder.skill_window.is_none());
+        assert_eq!(builder.comp.teams[builder.team].name, "Team 4");
+        // The shown last team goes: the one before it is shown.
+        builder.selected_tile = Some(7);
+        builder.remove_team(builder.team);
+        assert_eq!(builder.team, 0);
+        assert_eq!(builder.selected_tile, None);
+        // The last team stays.
+        builder.remove_team(0);
+        assert_eq!(builder.comp.teams.len(), 1);
+    }
+
+    #[test]
+    fn a_team_with_units_asks_before_it_goes() {
+        let mut builder = CompBuilder::default();
+        builder.add_team();
+        let tile = (1..=45)
+            .find(|&id| builder.comp.teams[1].board.side(id).is_some())
+            .unwrap();
+        builder.comp.teams[1]
+            .place(tile, UnitId::Hero("a".into()))
+            .unwrap();
+        builder.ask_remove_team(1);
+        assert_eq!(builder.confirm_remove_team, Some(1));
+        assert_eq!(builder.comp.teams.len(), 2);
+        builder.confirm_remove_team = None;
+        builder.ask_remove_team(0);
+        assert_eq!(builder.confirm_remove_team, None);
+        assert_eq!(builder.comp.teams.len(), 1);
+        assert_eq!(builder.team, 0);
     }
 
     #[test]
@@ -1095,6 +1289,7 @@ mod tests {
     #[test]
     fn remove_applies_only_to_the_unit_the_window_was_opened_for() {
         let mut comp = Comp::new();
+        comp.add_team();
         let tile = (1..=45)
             .find(|&id| comp.teams[0].board.side(id).is_some())
             .unwrap();

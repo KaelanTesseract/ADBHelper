@@ -5,7 +5,7 @@ use super::comp_builder::CompBuilder;
 use super::comp_builder_tools::{ascension_team_picture, save_picture};
 use super::*;
 use crate::afk_journey::progression::hero_db::HeroDatabase;
-use crate::comp::{Comp, UnitId, TEAM_NAMES};
+use crate::comp::{Comp, UnitId};
 
 /// The ascensions as the game names them and the scanner stores them.
 const ASCENSIONS: [&str; 12] = [
@@ -91,7 +91,7 @@ impl CompBuilder {
 
     fn team_rows(&mut self, ui: &mut egui::Ui, team: usize) {
         ui.horizontal(|ui| {
-            ui.strong(tr!("comp-team-title", name = TEAM_NAMES[team]));
+            ui.strong(self.comp.teams[team].title(team));
             if ui.button(tr!("comp-copy-picture")).clicked() {
                 let picture = ascension_team_picture(&self.comp, team, &self.heroes);
                 self.message = Some(match crate::hero_box_image::copy_to_clipboard(&picture) {
@@ -101,7 +101,7 @@ impl CompBuilder {
             }
             if ui.button(tr!("comp-save-picture")).clicked() {
                 let picture = ascension_team_picture(&self.comp, team, &self.heroes);
-                let name = format!("{}-ascensions", TEAM_NAMES[team]);
+                let name = format!("{}-ascensions", self.comp.teams[team].file_stem(team));
                 self.report_saved(save_picture(&picture, &name));
             }
         });
@@ -192,21 +192,22 @@ mod tests {
     fn use_my_values_keeps_heroes_without_progress() {
         let db = database();
         let mut comp = Comp::new();
+        comp.add_team();
         let placed = |id: &str| Placed {
             unit: UnitId::Hero(id.into()),
             ascension: Some("Elite".into()),
             ex_level: Some(1),
         };
         comp.teams[0].units.insert(1, placed("natsu"));
-        comp.teams[3].units.insert(2, placed("lucy"));
-        comp.teams[3].units.insert(3, placed("nobody"));
+        comp.teams[1].units.insert(2, placed("lucy"));
+        comp.teams[1].units.insert(3, placed("nobody"));
         apply_own_values(&mut comp, &db);
         assert_eq!(
             comp.teams[0].units[&1].ascension.as_deref(),
             Some("Paragon 2")
         );
         assert_eq!(comp.teams[0].units[&1].ex_level, Some(12));
-        assert_eq!(comp.teams[3].units[&2].ascension.as_deref(), Some("Elite"));
-        assert_eq!(comp.teams[3].units[&3].ex_level, Some(1));
+        assert_eq!(comp.teams[1].units[&2].ascension.as_deref(), Some("Elite"));
+        assert_eq!(comp.teams[1].units[&3].ex_level, Some(1));
     }
 }

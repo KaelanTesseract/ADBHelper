@@ -4,13 +4,12 @@
 
 use crate::afk_journey::progression::hero_db::{is_supreme_plus, tier_badge};
 use crate::comp::data::{artifacts, grid};
-use crate::comp::{Comp, PlayerStyle, Team, Tile, TileKind, UnitId, ViewOptions, TEAM_NAMES};
+use crate::comp::{Comp, PlayerStyle, Team, Tile, TileKind, UnitId, ViewOptions};
 use crate::hero_box_image::{
     blend, draw_hero, draw_label, known_faction_color, name_lines, rounded_rect, BoxHero,
     BACKGROUND, BADGE, FRAME_COLOR, GOLD, LIGHT, MUTED, PANEL, PLACEHOLDER, TEXT_SIZE, TILE,
     TILE_HEIGHT,
 };
-use crate::localization::tr;
 use crate::text_raster::{draw_text, text_width};
 use image::{imageops, Rgba, RgbaImage};
 
@@ -66,6 +65,12 @@ const LOGO_HEIGHT: u32 = 40;
 const ROW_LIMIT: usize = 10;
 const ASC_HEX: f32 = 56.0;
 const TEAMS_PER_ROW: usize = 5;
+/// The team comment under the title: text size, line distance, the space
+/// it keeps from the board and the width it gets at least.
+const COMMENT_SIZE: f32 = 17.0;
+const COMMENT_LINE: f32 = 23.0;
+const COMMENT_GAP: f32 = 10.0;
+const MIN_COMMENT_WIDTH: f32 = 320.0;
 
 /// What the pictures need to know about a unit.
 pub struct UnitPicture {
@@ -463,6 +468,68 @@ fn draw_title(image: &mut RgbaImage, title: &str) {
     draw_text(image, MARGIN, MARGIN + TITLE_SIZE, TITLE_SIZE, title, LIGHT);
 }
 
+/// Splits `text` into lines no wider than `width`: at the user's line
+/// breaks, between words, and inside a word that alone is too wide. Blank
+/// lines at the start and end are dropped.
+pub(crate) fn wrap_lines(text: &str, width: f32, measure: impl Fn(&str) -> f32) -> Vec<String> {
+    let mut lines = Vec::new();
+    for paragraph in text.lines() {
+        let mut line = String::new();
+        for word in paragraph.split_whitespace() {
+            let joined = if line.is_empty() {
+                word.to_owned()
+            } else {
+                format!("{line} {word}")
+            };
+            if measure(&joined) <= width {
+                line = joined;
+                continue;
+            }
+            if !line.is_empty() {
+                lines.push(std::mem::take(&mut line));
+            }
+            for c in word.chars() {
+                line.push(c);
+                if measure(&line) > width && line.chars().count() > 1 {
+                    line.pop();
+                    lines.push(std::mem::replace(&mut line, c.to_string()));
+                }
+            }
+        }
+        lines.push(line);
+    }
+    while lines.last().is_some_and(String::is_empty) {
+        lines.pop();
+    }
+    let start = lines.iter().take_while(|line| line.is_empty()).count();
+    lines.split_off(start)
+}
+
+/// Makes room for the team comment between title and board and returns its
+/// lines; nothing for an empty comment.
+fn make_room_for_comment(scene: &mut Scene, comment: &str) -> Vec<String> {
+    if comment.trim().is_empty() {
+        return Vec::new();
+    }
+    let width = (scene.width as f32 - 2.0 * MARGIN).max(MIN_COMMENT_WIDTH);
+    let lines = wrap_lines(comment, width, |text| text_width(text, COMMENT_SIZE));
+    let extra = lines.len() as f32 * COMMENT_LINE + COMMENT_GAP;
+    for item in &mut scene.items {
+        item.center.1 += extra;
+    }
+    scene.width = scene.width.max((width + 2.0 * MARGIN).ceil() as u32);
+    scene.height += extra.ceil() as u32;
+    lines
+}
+
+fn draw_comment(image: &mut RgbaImage, lines: &[String]) {
+    let top = MARGIN + TITLE_HEIGHT - COMMENT_GAP;
+    for (index, line) in lines.iter().enumerate() {
+        let baseline = top + COMMENT_SIZE + index as f32 * COMMENT_LINE;
+        draw_text(image, MARGIN, baseline, COMMENT_SIZE, line, MUTED);
+    }
+}
+
 fn render_team(
     team: &Team,
     title: &str,
@@ -471,10 +538,12 @@ fn render_team(
     pictures: &Pictures,
     footer: bool,
 ) -> RgbaImage {
-    let scene = scene(team, options, footer);
+    let mut scene = scene(team, options, footer);
+    let comment = make_room_for_comment(&mut scene, &team.comment);
     let mut image = RgbaImage::from_pixel(scene.width.max(1), scene.height.max(1), BACKGROUND);
     let numbers = team.board.numbers();
     draw_title(&mut image, title);
+    draw_comment(&mut image, &comment);
     let apothem = HEX * SQRT3 / 2.0 - HEX_GAP / 2.0;
     for item in &scene.items {
         let center = item.center;
@@ -570,8 +639,8 @@ fn draw_artifacts(image: &mut RgbaImage, scene: &Scene, pictures: &Pictures) {
     }
 }
 
-/// One team on its board. `title` is written on top. Ascension and EX level
-/// never show here.
+/// One team on its board. `title` is written on top, the team's comment
+/// under it. Ascension and EX level never show here.
 pub fn team_picture(
     team: &Team,
     title: &str,
@@ -583,16 +652,16 @@ pub fn team_picture(
 }
 
 /// Every team that has something in it, up to five per row, each with its
-/// name ("Team A1") on top, in the order of `TEAM_NAMES`. `None` when all
-/// teams are empty. Options and style are those saved in `comp`.
+/// name and comment on top, in the order of the tabs. `None` when all teams
+/// are empty. Options and style are those saved in `comp`.
 pub fn all_teams_picture(comp: &Comp, pictures: &Pictures) -> Option<RgbaImage> {
     let cells: Vec<RgbaImage> = comp
         .teams
         .iter()
-        .zip(TEAM_NAMES)
-        .filter(|(team, _)| !team.is_empty())
-        .map(|(team, name)| {
-            let title = tr!("comp-team-title", name = name);
+        .enumerate()
+        .filter(|(_, team)| !team.is_empty())
+        .map(|(index, team)| {
+            let title = team.title(index);
             render_team(team, &title, &comp.options, &comp.style, pictures, false)
         })
         .collect();
@@ -874,6 +943,9 @@ mod tests {
 
     fn comp_with(teams: usize) -> Comp {
         let mut comp = Comp::new();
+        while comp.teams.len() < teams {
+            comp.add_team();
+        }
         for team in comp.teams.iter_mut().take(teams) {
             team.units.insert(1, placed("Natsu", None));
         }
@@ -899,6 +971,68 @@ mod tests {
         let row = (five.height() - FOOTER as u32) as f32;
         let three_rows = (fifteen.height() - FOOTER as u32) as f32;
         assert!((three_rows - 3.0 * row).abs() < 1.0);
+    }
+
+    #[test]
+    fn the_comment_is_drawn_under_the_title() {
+        let (unit, artifact) = (named, no_artifact);
+        let pictures = pictures(&unit, &artifact);
+        let style = PlayerStyle::default();
+        let mut team = team_with_unit(None);
+        let without = team_picture(&team, "Push", &plain(), &style, &pictures);
+        team.comment = "Burst the backline first\nthen the healer".into();
+        let with = team_picture(&team, "Push", &plain(), &style, &pictures);
+        assert_eq!(with.width(), without.width());
+        assert!(with.height() >= without.height() + 2 * COMMENT_LINE as u32);
+        // Right under the title: the board starts there without a comment,
+        // the comment's first line with one.
+        let band = |image: &RgbaImage, rows: u32| -> Vec<Rgba<u8>> {
+            let top = (MARGIN + TITLE_HEIGHT - COMMENT_GAP) as u32;
+            (top..top + rows)
+                .flat_map(|y| (0..image.width()).map(move |x| (x, y)))
+                .map(|(x, y)| *image.get_pixel(x, y))
+                .collect()
+        };
+        let line = COMMENT_LINE as u32;
+        assert_ne!(band(&with, 2 * line), band(&without, 2 * line));
+        assert!(band(&without, COMMENT_GAP as u32)
+            .iter()
+            .all(|p| *p == BACKGROUND));
+        assert!(band(&with, line).iter().any(|p| *p != BACKGROUND));
+        // Blank comments draw nothing.
+        team.comment = " \n ".into();
+        let blank = team_picture(&team, "Push", &plain(), &style, &pictures);
+        assert_eq!(blank.as_raw(), without.as_raw());
+    }
+
+    #[test]
+    fn all_teams_show_names_and_comments() {
+        let (unit, artifact) = (named, no_artifact);
+        let pictures = pictures(&unit, &artifact);
+        let plain_comp = comp_with(2);
+        let mut commented = plain_comp.clone();
+        commented.teams[1].comment = "Second team note".into();
+        let a = all_teams_picture(&plain_comp, &pictures).unwrap();
+        let b = all_teams_picture(&commented, &pictures).unwrap();
+        assert!(b.height() > a.height());
+        commented.teams[0].name = "Push".into();
+        let c = all_teams_picture(&commented, &pictures).unwrap();
+        assert_ne!(b.as_raw(), c.as_raw());
+    }
+
+    #[test]
+    fn comments_wrap_at_words_and_inside_long_words() {
+        let measure = |text: &str| text.chars().count() as f32;
+        assert_eq!(
+            wrap_lines("one two three\n\nfour", 7.0, measure),
+            ["one two", "three", "", "four"]
+        );
+        assert_eq!(
+            wrap_lines("abcdefghij", 4.0, measure),
+            ["abcd", "efgh", "ij"]
+        );
+        assert_eq!(wrap_lines("\n  \nx\n\n", 4.0, measure), ["x"]);
+        assert!(wrap_lines("   ", 4.0, measure).is_empty());
     }
 
     #[test]

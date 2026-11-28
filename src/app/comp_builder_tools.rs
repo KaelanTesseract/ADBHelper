@@ -8,7 +8,7 @@ use super::*;
 use crate::afk_journey::progression::hero_db::HeroRecord;
 use crate::comp::board::Side;
 use crate::comp::data::{artifacts, maps, special_units, ArtifactInfo};
-use crate::comp::{Brush, Team, TileKind, UnitId, TEAM_NAMES};
+use crate::comp::{Brush, Team, TileKind, UnitId};
 use crate::comp_image::{self, Kind, Pictures, UnitPicture, BACKGROUNDS, OUTLINES};
 use crate::design_system::RadiusTokens;
 use std::collections::BTreeMap;
@@ -112,7 +112,7 @@ pub(super) fn team_picture(
         artifact: &artifact_picture,
         logo: comp_image::load_logo(),
     };
-    let title = tr!("comp-team-title", name = TEAM_NAMES[team]);
+    let title = comp.teams[team].title(team);
     comp_image::team_picture(
         &comp.teams[team],
         &title,
@@ -134,7 +134,7 @@ pub(super) fn ascension_team_picture(
         artifact: &artifact_picture,
         logo: comp_image::load_logo(),
     };
-    let title = tr!("comp-team-title", name = TEAM_NAMES[team]);
+    let title = comp.teams[team].title(team);
     comp_image::ascension_picture(
         &comp.teams[team],
         &title,
@@ -591,7 +591,8 @@ impl CompBuilder {
             }
             if ui.button(tr!("comp-save-picture")).clicked() {
                 let picture = team_picture(&self.comp, self.team, &self.heroes);
-                self.report_saved(save_picture(&picture, TEAM_NAMES[self.team]));
+                let name = self.comp.teams[self.team].file_stem(self.team);
+                self.report_saved(save_picture(&picture, &name));
             }
             if ui.button(tr!("comp-all-teams")).clicked() {
                 self.all_teams();
@@ -651,7 +652,7 @@ impl CompBuilder {
                 ui.set_width(420.0);
                 ui.label(tr!(
                     "comp-clear-team-question",
-                    name = TEAM_NAMES[self.team]
+                    name = self.comp.teams[self.team].title(self.team)
                 ));
                 ui.add_space(SpaceTokens::MD);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -791,6 +792,10 @@ mod tests {
         let db = crate::afk_journey::progression::hero_db::HeroDatabase::load_quietly();
         let mut comp = crate::comp::Comp::new();
         let team = &mut comp.teams[0];
+        team.name = "Push Comp".into();
+        team.comment =
+            "Burst the enemy backline first, then swap Thoran in.\nKeep the healer behind the tank."
+                .into();
         let tiles: Vec<u8> = (1..=45)
             .filter(|&id| team.board.side(id) == Some(Side::Player))
             .collect();
