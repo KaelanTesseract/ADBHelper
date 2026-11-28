@@ -55,12 +55,12 @@ Zuordnung der Artefakt-Bilder: Die Dateien heißen `icon_sys_fairy_ep<Saison>_<n
 
 Kein Nutzer lädt Bilder selbst von den Quellen. Das gilt für **alle** Bilder: Heldenporträts, Fraktions- und Klassensymbole, Artefakt- und Einheitenbilder. Die Quellen werden nur einmal je Release beim Bauen abgefragt.
 
-- Der Release-Bau lädt alle Bilder (Porträts und Symbole aus afjk-characters, Comp-Bilder über `ugc-files.json`) und packt sie in **`ADBHelper-Assets.zip`**, ein eigenes Release-Asset neben EXE und Installer, mit SHA-256-Datei und einer Manifestdatei `assets.json` im Zip (Version, Dateiliste mit SHA-256).
-- `Sign-Release.ps1` signiert das Zip wie EXE und Installer (`.minisig`).
-- Der Installer bringt die Bilder weiterhin mit (aus demselben Ordner wie das Zip).
-- **Update in der App:** Beim Update lädt der Updater zusätzlich das Zip des neuen Releases von GitHub, prüft SHA-256 (GitHub-`digest`) und Signatur wie bei der EXE und entpackt es nach `%APPDATA%\ADBHelper\assets\`. Gleiche Version wie installiert (Versionsvergleich) entfällt der Download.
-- **Erster Start ohne Bilder** (z. B. einzelne EXE ohne Installer): Die App lädt das Zip des eigenen, installierten Releases einmal von GitHub nach; der Knopf "Porträts laden" in der Hero Box tut dasselbe.
-- Gesucht wird in dieser Reihenfolge: Installer-Ordner neben der EXE, dann `%APPDATA%\ADBHelper\assets\`, dann bereits früher geladene Dateien im alten Ordner `heroes\portraits\web`.
+- Der Release-Bau lädt alle Bilder (Porträts und Symbole aus afjk-characters, Comp-Bilder über `ugc-files.json`) und packt sie in **`ADBHelper-Assets.tar`**, ein eigenes Release-Asset neben EXE und Installer, mit SHA-256-Datei und einer Manifestdatei `assets.json` im Archiv (Version, Dateiliste mit SHA-256).
+- `Sign-Release.ps1` signiert das Archiv wie EXE und Installer (`.minisig`).
+- Der Installer bringt die Bilder weiterhin mit (aus demselben Ordner wie das Archiv).
+- **Update in der App:** Beim Update lädt der Updater zusätzlich das Archiv des neuen Releases von GitHub, prüft SHA-256 (GitHub-`digest`) und Signatur wie bei der EXE und entpackt es nach `%APPDATA%\ADBHelper\assets\`. Gleiche Version wie installiert (Versionsvergleich) entfällt der Download.
+- **Erster Start ohne Bilder** (z. B. einzelne EXE ohne Installer): Die App lädt das Archiv des eigenen, installierten Releases einmal von GitHub nach; der Knopf "Porträts laden" in der Hero Box tut dasselbe.
+- Gesucht wird in dieser Reihenfolge: zuerst der Ordner mit der neueren `assets.json` (Installer-Ordner neben der EXE bzw. `%APPDATA%\ADBHelper\assets\`), dann bereits früher geladene Dateien im alten Ordner `heroes\portraits\web`.
 - Die bisherigen Laufzeit-Downloads direkt von afjk-characters (Porträts, Fraktionssymbole) **entfallen**. Neue Helden oder Bilder kommen mit dem nächsten Release.
 - Fehlt trotzdem ein Bild, zeigt die App die Ersatzdarstellung (Profilausschnitt bzw. Schrift-Wabe), ohne nachzuladen.
 
