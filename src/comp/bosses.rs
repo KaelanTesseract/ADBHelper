@@ -1,6 +1,8 @@
 //! Bosses from the gacha.gg Dream Realm page
 //! (`https://www.gacha.gg/afk-journey/bosses`), used with written permission
-//! of gacha.gg (2026-11-28). Only the release build reads the page
+//! of gacha.gg (2026-11-28), and the bosses gacha.gg lacks from the Yaphalla
+//! boss list (`https://www.yaphalla.com/bosses`, the maintainer's explicit
+//! exception, see THIRD_PARTY.md). Only the release build reads the pages
 //! (`examples/fetch-bosses.rs`); the app reads the result,
 //! `data/bosses.json`, and the pictures in `comp/bosses/` from its picture
 //! package.
@@ -11,6 +13,16 @@ use serde::{Deserialize, Serialize};
 
 /// The file the release build writes and the app reads.
 pub const FILE: &str = "data/bosses.json";
+/// `Boss::source` of the bosses from gacha.gg.
+#[cfg_attr(not(test), allow(dead_code))]
+pub const GACHA: &str = "gacha.gg";
+/// `Boss::source` of the bosses from Yaphalla.
+pub const YAPHALLA_SOURCE: &str = "yaphalla";
+/// The group of the bosses only Yaphalla lists.
+pub const OTHER_GROUP: &str = "Other bosses";
+/// Where Yaphalla keeps its hex pictures; `f_webp/q_auto…` in front of
+/// `assets/` asks for a smaller copy.
+const YAPHALLA_PICTURES: &str = "https://res.cloudinary.com/vvib7uec/image/upload/";
 
 /// `data/bosses.json`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -34,8 +46,95 @@ pub struct Boss {
     pub group: String,
     /// `comp/bosses/<key>-banner.png`: the wide cut-out picture.
     pub banner: Option<String>,
-    /// `comp/bosses/<key>.png`: the portrait head.
+    /// `comp/bosses/<key>.png`: the portrait head (gacha.gg) or the framed
+    /// hex picture (Yaphalla).
     pub head: Option<String>,
+    /// Where the boss and its pictures come from: [`GACHA`] (also when
+    /// empty, as in older files) or [`YAPHALLA_SOURCE`].
+    pub source: String,
+}
+
+impl Boss {
+    /// Whether the boss comes from Yaphalla: its head is a whole hex
+    /// picture with its own frame.
+    #[allow(dead_code)] // The release fetch does not need it.
+    pub fn is_yaphalla(&self) -> bool {
+        self.source == YAPHALLA_SOURCE
+    }
+}
+
+/// A boss of the Yaphalla list with the address of its hex picture in
+/// full quality.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct YaphallaBoss {
+    pub name: String,
+    pub hex_url: String,
+}
+
+/// Every boss card of the Yaphalla boss list (`<a href="/bosses/…">` with
+/// a hex picture and the name in an `<h2>`), in page order.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn parse_yaphalla_bosses(html: &str) -> Result<Vec<YaphallaBoss>, String> {
+    let mut bosses: Vec<YaphallaBoss> = Vec::new();
+    for (_, card) in blocks(html, "href=\"/bosses/", "</a>") {
+        let Some(name) = between(card, "<h2", "</h2>").map(|h2| clean_text(after_tag(h2))) else {
+            continue;
+        };
+        let hex = blocks(card, "<img", ">")
+            .into_iter()
+            .filter_map(|(_, tag)| attribute(tag, "src"))
+            .find(|src| src.contains("/assets/images/hexes/"));
+        let Some(hex) = hex else {
+            continue;
+        };
+        let Some(path) = hex.find("assets/images/hexes/").map(|i| &hex[i..]) else {
+            continue;
+        };
+        if name.is_empty() || bosses.iter().any(|boss| same_boss(&boss.name, &name)) {
+            continue;
+        }
+        bosses.push(YaphallaBoss {
+            name,
+            hex_url: format!("{YAPHALLA_PICTURES}{path}"),
+        });
+    }
+    if bosses.is_empty() {
+        return Err("no bosses on the Yaphalla page".into());
+    }
+    Ok(bosses)
+}
+
+/// Whether two names mean the same boss: same letters and digits, case
+/// and punctuation ignored ("Azkarion'Sol" = "azkarion sol").
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn same_boss(a: &str, b: &str) -> bool {
+    let plain = |name: &str| slug(name).replace('-', "");
+    plain(a) == plain(b)
+}
+
+/// The gacha.gg bosses, then every Yaphalla boss they lack, in Yaphalla's
+/// order, in [`OTHER_GROUP`] with its hex as head at
+/// `comp/bosses/<key>.png` (the release build downloads it there).
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn merge_yaphalla(mut bosses: Vec<Boss>, yaphalla: &[YaphallaBoss]) -> Vec<Boss> {
+    for boss in yaphalla {
+        if bosses
+            .iter()
+            .any(|known| same_boss(&known.name, &boss.name))
+        {
+            continue;
+        }
+        let key = slug(&boss.name);
+        bosses.push(Boss {
+            head: Some(format!("comp/bosses/{key}.png")),
+            key,
+            name: boss.name.clone(),
+            group: OTHER_GROUP.into(),
+            banner: None,
+            source: YAPHALLA_SOURCE.into(),
+        });
+    }
+    bosses
 }
 
 /// A boss as the page lists it, with the picture addresses (relative to
@@ -292,6 +391,84 @@ mod tests {
     #[test]
     fn a_page_without_bosses_is_an_error() {
         assert!(parse_bosses_page("<html><h2>Nothing</h2></html>").is_err());
+    }
+
+    /// Two cards of the Yaphalla boss list, cut down by hand.
+    const YAPHALLA: &str = r#"<div><a class="flex" href="/bosses/King%20Croaker"><div class="hex-icon"><img alt="" src="https://res.cloudinary.com/vvib7uec/image/upload/f_webp/q_auto:low/assets/images/hexes/boss/King_Croaker.png"/></div><h2 class="w-full">King Croaker</h2><img src="https://res.cloudinary.com/vvib7uec/image/upload/f_webp/q_auto:low/assets/images/damage/physical.png"/></a></div>
+<div><a class="flex" href="/bosses/Glyphshade"><div class="hex-icon"><img alt="" src="https://res.cloudinary.com/vvib7uec/image/upload/f_webp/q_auto:low/assets/images/hexes/boss/Glyphshade.png"/></div><h2 class="w-full">Glyphshade</h2></a></div>
+<div><a class="flex" href="/bosses/Azkarion&#x27;Sol"><div class="hex-icon"><img src="https://res.cloudinary.com/vvib7uec/image/upload/f_webp/q_auto:low/assets/images/hexes/boss/Azkarion_Sol.png"/></div><h2>Azkarion&#x27;Sol</h2></a></div>
+<div><a class="flex" href="/bosses/Gervan"><div class="hex-icon"><img src="https://res.cloudinary.com/vvib7uec/image/upload/f_webp/q_auto:low/assets/images/hexes/unit/phantimal/Gervan.png"/></div><h2>Gervan</h2></a></div>"#;
+
+    #[test]
+    fn the_yaphalla_list_gives_names_and_full_quality_hexes() {
+        let bosses = parse_yaphalla_bosses(YAPHALLA).unwrap();
+        let names: Vec<&str> = bosses.iter().map(|b| b.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["King Croaker", "Glyphshade", "Azkarion'Sol", "Gervan"]
+        );
+        assert_eq!(
+            bosses[1].hex_url,
+            "https://res.cloudinary.com/vvib7uec/image/upload/assets/images/hexes/boss/Glyphshade.png"
+        );
+        assert_eq!(
+            bosses[3].hex_url,
+            "https://res.cloudinary.com/vvib7uec/image/upload/assets/images/hexes/unit/phantimal/Gervan.png"
+        );
+        assert!(parse_yaphalla_bosses("<html></html>").is_err());
+    }
+
+    #[test]
+    fn yaphalla_adds_only_the_bosses_gacha_gg_lacks() {
+        let gacha = vec![
+            Boss {
+                key: "king-croaker".into(),
+                name: "King Croaker".into(),
+                group: "Permanent bosses".into(),
+                head: Some("comp/bosses/king-croaker.png".into()),
+                source: GACHA.into(),
+                ..Boss::default()
+            },
+            Boss {
+                key: "azkarion-sol".into(),
+                name: "Azkarion Sol".into(),
+                group: "Permanent bosses".into(),
+                ..Boss::default()
+            },
+        ];
+        let yaphalla = parse_yaphalla_bosses(YAPHALLA).unwrap();
+        let merged = merge_yaphalla(gacha.clone(), &yaphalla);
+        let names: Vec<&str> = merged.iter().map(|b| b.name.as_str()).collect();
+        // King Croaker and Azkarion'Sol (other punctuation) are known.
+        assert_eq!(
+            names,
+            ["King Croaker", "Azkarion Sol", "Glyphshade", "Gervan"]
+        );
+        assert_eq!(merged[..2], gacha[..]);
+        assert_eq!(
+            merged[2],
+            Boss {
+                key: "glyphshade".into(),
+                name: "Glyphshade".into(),
+                group: OTHER_GROUP.into(),
+                banner: None,
+                head: Some("comp/bosses/glyphshade.png".into()),
+                source: YAPHALLA_SOURCE.into(),
+            }
+        );
+        // Merging again changes nothing.
+        assert_eq!(merge_yaphalla(merged.clone(), &yaphalla), merged);
+    }
+
+    #[test]
+    fn bosses_without_a_source_are_from_gacha_gg() {
+        let boss: Boss = serde_json::from_str(r#"{"key":"novik","name":"Novik"}"#).unwrap();
+        assert!(!boss.is_yaphalla());
+        let boss = Boss {
+            source: YAPHALLA_SOURCE.into(),
+            ..boss
+        };
+        assert!(boss.is_yaphalla());
     }
 
     #[test]

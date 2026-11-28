@@ -105,18 +105,47 @@ pub fn faction_backdrop(faction: Option<&str>) -> Option<Rgba<u8>> {
 /// Looks up the symbol of a faction.
 pub type FactionIcon<'a> = dyn Fn(&str) -> Option<RgbaImage> + 'a;
 
+/// Where the pictures of a boss come from; the credit line names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BossArt {
+    /// gacha.gg: a portrait head (drawn round) and maybe a banner.
+    GachaGg,
+    /// Yaphalla: a framed hex picture as head, drawn whole.
+    Yaphalla,
+}
+
 /// What the share picture needs of a boss.
 pub struct BossPicture {
     pub name: String,
     /// The wide cut-out picture, drawn faintly over the board.
     pub banner: Option<RgbaImage>,
-    /// The portrait head, drawn round in the header.
+    /// The head in the header: a portrait drawn round, or (Yaphalla) a hex
+    /// picture with its own frame, drawn whole.
     pub head: Option<RgbaImage>,
+    pub art: BossArt,
 }
 
 impl BossPicture {
     fn has_art(&self) -> bool {
         self.banner.is_some() || self.head.is_some()
+    }
+}
+
+/// The credit line for the boss pictures shown: none without any,
+/// otherwise the source(s) by name.
+fn boss_credit(arts: impl IntoIterator<Item = BossArt>) -> Option<&'static str> {
+    let (mut gacha, mut yaphalla) = (false, false);
+    for art in arts {
+        match art {
+            BossArt::GachaGg => gacha = true,
+            BossArt::Yaphalla => yaphalla = true,
+        }
+    }
+    match (gacha, yaphalla) {
+        (false, false) => None,
+        (true, false) => Some(tr!("comp-picture-boss-credit")),
+        (false, true) => Some(tr!("comp-picture-boss-credit-yaphalla")),
+        (true, true) => Some(tr!("comp-picture-boss-credit-both")),
     }
 }
 
@@ -976,6 +1005,11 @@ fn draw_boss_badge(image: &mut RgbaImage, boss: &BossPicture, right: f32, middle
         &name,
         LIGHT,
     );
+    if let (BossArt::Yaphalla, Some(head)) = (boss.art, &boss.head) {
+        // Brings its own hex frame: whole, like the unit hexes.
+        framed_picture(image, head, center, BOSS_HEAD + 2.5);
+        return;
+    }
     disc(
         image,
         (center.0, center.1 + 3.0),
@@ -1445,10 +1479,11 @@ fn render_team(
     draw_artifacts(&mut image, &scene, pictures, tint);
     if footer {
         let map = pictures.map_name.map(|name| name(&team.map));
-        let credit = boss
-            .as_ref()
-            .filter(|boss| boss.has_art())
-            .map(|_| tr!("comp-picture-boss-credit"));
+        let credit = boss_credit(
+            boss.as_ref()
+                .filter(|boss| boss.has_art())
+                .map(|boss| boss.art),
+        );
         draw_footer(
             &mut image,
             map.as_deref(),
@@ -1547,9 +1582,12 @@ pub fn all_teams_picture(comp: &Comp, pictures: &Pictures) -> Option<RgbaImage> 
     }
     let columns = cells.len().min(TEAMS_PER_ROW) as u32;
     let rows = cells.len().div_ceil(TEAMS_PER_ROW) as u32;
-    let boss_art = teams
-        .iter()
-        .any(|(_, team)| boss_of(team, pictures).is_some_and(|boss| boss.has_art()));
+    let credit = boss_credit(teams.iter().filter_map(|(_, team)| {
+        boss_of(team, pictures)
+            .filter(BossPicture::has_art)
+            .map(|boss| boss.art)
+    }));
+    let boss_art = credit.is_some();
     let footer = if comp.options.hide_logo && !boss_art {
         0
     } else {
@@ -1573,7 +1611,6 @@ pub fn all_teams_picture(comp: &Comp, pictures: &Pictures) -> Option<RgbaImage> 
         }
     }
     if footer > 0 {
-        let credit = boss_art.then(|| tr!("comp-picture-boss-credit"));
         draw_footer(
             &mut image,
             None,
@@ -1986,7 +2023,49 @@ mod tests {
             name: "Novik".into(),
             banner: Some(RgbaImage::from_pixel(728, 228, Rgba([40, 255, 40, 255]))),
             head: Some(RgbaImage::from_pixel(44, 60, Rgba([40, 40, 255, 255]))),
+            art: BossArt::GachaGg,
         })
+    }
+
+    #[test]
+    fn the_credit_names_the_source_of_the_boss_art() {
+        assert_eq!(boss_credit([]), None);
+        assert_eq!(
+            boss_credit([BossArt::GachaGg, BossArt::GachaGg]),
+            Some(tr!("comp-picture-boss-credit"))
+        );
+        assert_eq!(
+            boss_credit([BossArt::Yaphalla]),
+            Some(tr!("comp-picture-boss-credit-yaphalla"))
+        );
+        assert_eq!(
+            boss_credit([BossArt::Yaphalla, BossArt::GachaGg]),
+            Some(tr!("comp-picture-boss-credit-both"))
+        );
+    }
+
+    #[test]
+    fn a_yaphalla_head_is_drawn_whole_not_round() {
+        let draw = |art: BossArt| {
+            let mut image = RgbaImage::from_pixel(200, 80, Rgba([0, 0, 0, 255]));
+            let boss = BossPicture {
+                name: "Glyphshade".into(),
+                banner: None,
+                head: Some(RgbaImage::from_pixel(36, 40, Rgba([40, 40, 255, 255]))),
+                art,
+            };
+            draw_boss_badge(&mut image, &boss, 190.0, 40.0);
+            image
+        };
+        // The corner of the head's square: outside the round crop, inside
+        // the whole picture.
+        let corner = (190.0 - 2.0 * BOSS_HEAD + 2.0, 40.0 - BOSS_HEAD + 1.0);
+        let blue = |image: &RgbaImage| {
+            let pixel = image.get_pixel(corner.0 as u32, corner.1 as u32);
+            pixel.0[2] > 200 && pixel.0[0] < 100
+        };
+        assert!(blue(&draw(BossArt::Yaphalla)));
+        assert!(!blue(&draw(BossArt::GachaGg)));
     }
 
     fn greenish(pixel: &Rgba<u8>) -> bool {
@@ -2399,6 +2478,11 @@ mod tests {
                 name: boss.name.clone(),
                 banner: picture(&boss.banner),
                 head: picture(&boss.head),
+                art: if boss.is_yaphalla() {
+                    BossArt::Yaphalla
+                } else {
+                    BossArt::GachaGg
+                },
             })
         };
         let mut pictures = pictures(&unit, &artifact);

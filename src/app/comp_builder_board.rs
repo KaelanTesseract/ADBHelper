@@ -16,6 +16,11 @@ pub(super) const SQRT3: f32 = 1.732_050_8;
 const MAX_SCALE: f32 = 1.3;
 /// Space between neighbouring hexes, in points.
 const HEX_GAP: f32 = 3.0;
+/// The team name field keeps at least this width next to the boss picker;
+/// below it the picker moves to its own row.
+const NAME_MIN_WIDTH: f32 = 160.0;
+/// The team name field grows no wider than this.
+const NAME_MAX_WIDTH: f32 = 360.0;
 const DUPLICATE: egui::Color32 = egui::Color32::from_rgb(224, 48, 58);
 
 fn color(rgba: image::Rgba<u8>) -> egui::Color32 {
@@ -233,15 +238,51 @@ impl CompBuilder {
             ui.checkbox(&mut options.hide_logo, tr!("comp-hide-logo"));
         });
         ui.add_space(SpaceTokens::SM);
-        let tools = SizeTokens::CONTROL + 2.0 * SpaceTokens::SM;
+        // The tool row wraps in a narrow column: the board leaves room for
+        // as many rows as it had in the last frame.
+        let tools_id = egui::Id::unique("comp-board-tools-height");
+        let tools_height = ui
+            .data(|data| data.get_temp::<f32>(tools_id))
+            .unwrap_or(SizeTokens::CONTROL);
+        let tools = tools_height + 2.0 * SpaceTokens::SM;
         let size = ui.available_size() - egui::vec2(0.0, tools);
         self.board(ui, size.max(egui::vec2(100.0, 100.0)));
         ui.add_space(SpaceTokens::SM);
-        self.board_tools(ui);
+        let used = ui.scope(|ui| self.board_tools(ui)).response.rect.height();
+        ui.data_mut(|data| data.insert_temp(tools_id, used));
     }
 
     /// Name and comment of the shown team, above its board.
+    ///
+    /// Everything takes its width from the column: the name field gets
+    /// what the map name and the boss picker leave, and the boss picker
+    /// moves to a second row when the column is too narrow for one.
     fn team_text(&mut self, ui: &mut egui::Ui) {
+        let width = ui.available_width();
+        let spacing = ui.spacing().item_spacing.x;
+        let map = egui::WidgetText::from(
+            egui::RichText::new(super::comp_builder::map_name(
+                &self.comp.teams[self.team].map,
+            ))
+            .color(ColorTokens::TEXT_SECONDARY),
+        )
+        .into_galley(
+            ui,
+            Some(egui::TextWrapMode::Extend),
+            f32::INFINITY,
+            egui::TextStyle::Body,
+        );
+        let map_width = map.size().x;
+        let boss_label = super::comp_builder_bosses::boss_label_width(ui);
+        let picker = super::comp_builder_bosses::PICKER_WIDTH;
+        let boss_row = boss_label + spacing + picker;
+        let one_row =
+            width >= NAME_MIN_WIDTH + map_width + SpaceTokens::LG + boss_row + 3.0 * spacing;
+        let name_width = if one_row {
+            width - map_width - SpaceTokens::LG - boss_row - 3.0 * spacing
+        } else {
+            width - map_width - spacing
+        };
         ui.horizontal(|ui| {
             let team = &mut self.comp.teams[self.team];
             ui.add(
@@ -250,15 +291,20 @@ impl CompBuilder {
                     .char_limit(MAX_NAME_CHARS)
                     .hint_text(tr!("comp-team-name-hint"))
                     .font(egui::TextStyle::Heading)
-                    .desired_width(360.0),
+                    .desired_width(name_width.clamp(40.0, NAME_MAX_WIDTH)),
             );
-            ui.label(
-                egui::RichText::new(super::comp_builder::map_name(&team.map))
-                    .color(ColorTokens::TEXT_SECONDARY),
-            );
-            ui.add_space(SpaceTokens::LG);
-            self.boss_picker(ui);
+            ui.label(map);
+            if one_row {
+                ui.add_space(SpaceTokens::LG);
+                self.boss_picker(ui, picker);
+            }
         });
+        if !one_row {
+            ui.horizontal(|ui| {
+                let left = ui.available_width() - boss_label - spacing;
+                self.boss_picker(ui, left.clamp(80.0, picker));
+            });
+        }
         let team = &mut self.comp.teams[self.team];
         let line = ui.text_style_height(&egui::TextStyle::Body);
         egui::ScrollArea::vertical()

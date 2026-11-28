@@ -5,12 +5,15 @@
 use super::comp_builder::{texture, CompBuilder};
 use super::*;
 use crate::comp::bosses::{Boss, BossFile, FILE};
-use crate::comp_image::BossPicture;
+use crate::comp_image::{BossArt, BossPicture};
 
 /// Edge of a boss head in the picker.
 const HEAD: f32 = 26.0;
-const PICKER_WIDTH: f32 = 240.0;
+/// Width of the closed boss picker when the column has room for it.
+pub(super) const PICKER_WIDTH: f32 = 240.0;
 const PICKER_HEIGHT: f32 = 520.0;
+/// A Yaphalla hex is shrunk to this edge, aspect kept.
+const HEX_EDGE: u32 = 160;
 
 /// The bosses of the picture package; none without the file.
 pub(super) fn load_bosses() -> Vec<Boss> {
@@ -28,6 +31,11 @@ pub(super) fn boss_picture(key: &str) -> Option<BossPicture> {
     Some(BossPicture {
         banner: open(&boss.banner),
         head: open(&boss.head),
+        art: if boss.is_yaphalla() {
+            BossArt::Yaphalla
+        } else {
+            BossArt::GachaGg
+        },
         name: boss.name,
     })
 }
@@ -39,6 +47,19 @@ fn square(image: &image::RgbaImage) -> image::RgbaImage {
     let x = (image.width() - side) / 2;
     let y = (image.height() - side) / 4;
     image::imageops::crop_imm(image, x, y, side, side).to_image()
+}
+
+/// Width of the "Boss" label in front of the picker.
+pub(super) fn boss_label_width(ui: &egui::Ui) -> f32 {
+    egui::WidgetText::from(tr!("comp-boss"))
+        .into_galley(
+            ui,
+            Some(egui::TextWrapMode::Extend),
+            f32::INFINITY,
+            egui::TextStyle::Body,
+        )
+        .size()
+        .x
 }
 
 fn texture_key(boss: &Boss) -> String {
@@ -56,25 +77,36 @@ impl CompBuilder {
             let picture = boss.head.as_ref().or(boss.banner.as_ref());
             if let Some(image) = picture.and_then(|file| crate::assets::open_found(file)) {
                 let key = texture_key(boss);
-                let handle = texture(context, &key, square(&image));
+                // A Yaphalla hex brings its frame and stays whole.
+                let image = if boss.is_yaphalla() {
+                    image::DynamicImage::ImageRgba8(image)
+                        .resize(HEX_EDGE, HEX_EDGE, image::imageops::FilterType::Triangle)
+                        .to_rgba8()
+                } else {
+                    square(&image)
+                };
+                let handle = texture(context, &key, image);
                 self.textures.insert(key, handle);
             }
         }
         self.bosses = Some(bosses);
     }
 
-    /// The boss picker of the shown team: "No boss" and every boss by its
-    /// group, each with its head.
-    pub(super) fn boss_picker(&mut self, ui: &mut egui::Ui) {
+    /// The boss picker of the shown team, `width` wide when closed: "No
+    /// boss" and every boss by its group, each with its head.
+    pub(super) fn boss_picker(&mut self, ui: &mut egui::Ui, width: f32) {
         self.ensure_bosses(ui.ctx());
         let bosses = self.bosses.as_deref().unwrap_or_default();
         let textures = &self.textures;
         let team = &mut self.comp.teams[self.team];
         let head = |boss: &Boss| {
             textures.get(&texture_key(boss)).map(|texture| {
-                egui::Image::new(texture)
-                    .fit_to_exact_size(egui::vec2(HEAD, HEAD))
-                    .corner_radius(HEAD / 2.0)
+                let image = egui::Image::new(texture).fit_to_exact_size(egui::vec2(HEAD, HEAD));
+                if boss.is_yaphalla() {
+                    image
+                } else {
+                    image.corner_radius(HEAD / 2.0)
+                }
             })
         };
         let chosen = team
@@ -83,8 +115,10 @@ impl CompBuilder {
             .and_then(|key| bosses.iter().find(|boss| boss.key == key));
         let none = tr!("comp-boss-none").to_string();
         let combo = egui::ComboBox::from_id_salt("comp-team-boss")
-            .width(PICKER_WIDTH)
-            .height(PICKER_HEIGHT);
+            .width(width)
+            .height(PICKER_HEIGHT)
+            // A long name is cut short instead of widening the column.
+            .truncate();
         let combo = match (chosen, chosen.and_then(head)) {
             (Some(boss), Some(image)) => combo.selected_text((image, boss.name.clone())),
             (Some(boss), None) => combo.selected_text(boss.name.clone()),

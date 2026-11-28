@@ -837,3 +837,5 @@ comp-all-teams-empty = Alle Teams sind leer.
 
 comp-picture-heroes = Helden: { $count }
 comp-picture-boss-credit = Boss-Bilder: gacha.gg
+comp-picture-boss-credit-yaphalla = Boss-Bilder: Yaphalla
+comp-picture-boss-credit-both = Boss-Bilder: gacha.gg, Yaphalla

@@ -1,26 +1,32 @@
 //! Release build only: reads the Dream Realm bosses (names, groups and
-//! pictures) from gacha.gg and writes `<out>/data/bosses.json` and the
-//! pictures to `<out>/comp/bosses/` for the picture package. Used with
-//! written permission from gacha.gg (2026-11-28); the app never downloads
-//! this itself.
+//! pictures) from gacha.gg, then adds every boss of the Yaphalla boss list
+//! that gacha.gg lacks (group "Other bosses", its hex picture as head), and
+//! writes `<out>/data/bosses.json` and the pictures to `<out>/comp/bosses/`
+//! for the picture package. gacha.gg: written permission (2026-11-28);
+//! Yaphalla: the maintainer's explicit exception (THIRD_PARTY.md). The app
+//! never downloads this itself.
 //!
 //! ```powershell
 //! cargo run --release --locked --example fetch-bosses -- target/assets
 //! ```
 //!
-//! The picture bytes stay as downloaded (WebP under a `.png` name); the app
-//! opens pictures by their content.
+//! The picture bytes stay as downloaded (WebP under a `.png` name, the
+//! Yaphalla hexes as PNG in full quality); the app opens pictures by their
+//! content.
 
 #[path = "../src/comp/bosses.rs"]
 mod bosses;
 
-use bosses::{parse_bosses_page, Boss, BossFile};
+use bosses::{merge_yaphalla, parse_bosses_page, parse_yaphalla_bosses, Boss, BossFile, GACHA};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
 const SITE: &str = "https://www.gacha.gg";
 const PAGE: &str = "https://www.gacha.gg/afk-journey/bosses";
+const YAPHALLA_PAGE: &str = "https://www.yaphalla.com/bosses";
+/// Only Yaphalla's own picture store is downloaded from.
+const YAPHALLA_PICTURES: &str = "https://res.cloudinary.com/vvib7uec/";
 const USER_AGENT: &str = "ADBHelper-release-build";
 /// Pause between two requests.
 const DELAY: Duration = Duration::from_millis(300);
@@ -51,16 +57,19 @@ fn run() -> Result<(), String> {
         .user_agent(USER_AGENT)
         .build()
         .into();
-    let html = agent
-        .get(PAGE)
-        .call()
-        .map_err(|e| format!("{PAGE}: {e}"))?
-        .body_mut()
-        .with_config()
-        .limit(16 * 1024 * 1024)
-        .read_to_string()
-        .map_err(|e| format!("{PAGE}: {e}"))?;
-    let page = parse_bosses_page(&html)?;
+    let read_page = |page: &str| -> Result<String, String> {
+        agent
+            .get(page)
+            .call()
+            .map_err(|e| format!("{page}: {e}"))?
+            .body_mut()
+            .with_config()
+            .limit(16 * 1024 * 1024)
+            .read_to_string()
+            .map_err(|e| format!("{page}: {e}"))
+    };
+    let page = parse_bosses_page(&read_page(PAGE)?)?;
+    let yaphalla = parse_yaphalla_bosses(&read_page(YAPHALLA_PAGE)?)?;
 
     let folder = out.join("comp/bosses");
     std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
@@ -71,8 +80,8 @@ fn run() -> Result<(), String> {
         } else {
             format!("{SITE}{url}")
         };
-        if !url.starts_with(SITE) {
-            eprintln!("{url}: not on gacha.gg, skipped");
+        if !url.starts_with(SITE) && !url.starts_with(YAPHALLA_PICTURES) {
+            eprintln!("{url}: neither gacha.gg nor Yaphalla, skipped");
             return None;
         }
         let bytes = agent
@@ -105,7 +114,7 @@ fn run() -> Result<(), String> {
     };
 
     let mut file = BossFile {
-        source: "gacha.gg".into(),
+        source: "gacha.gg, yaphalla".into(),
         bosses: Vec::new(),
     };
     for boss in page {
@@ -130,7 +139,23 @@ fn run() -> Result<(), String> {
             group: boss.group,
             banner,
             head,
+            source: GACHA.into(),
         });
+    }
+    let gacha_count = file.bosses.len();
+    file.bosses = merge_yaphalla(std::mem::take(&mut file.bosses), &yaphalla);
+    for boss in &mut file.bosses[gacha_count..] {
+        let url = yaphalla
+            .iter()
+            .find(|entry| bosses::same_boss(&entry.name, &boss.name))
+            .map(|entry| entry.hex_url.as_str());
+        boss.head = url.and_then(|url| download(url, &format!("{}.png", boss.key)));
+        println!(
+            "{} ({}, Yaphalla): {}",
+            boss.name,
+            boss.group,
+            if boss.head.is_some() { "hex" } else { "-" }
+        );
     }
     let target = out.join(bosses::FILE);
     let json = serde_json::to_vec_pretty(&file).map_err(|e| e.to_string())?;

@@ -13,8 +13,16 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// Width of the left tool column at 1920×1080.
 const LEFT_WIDTH: f32 = 260.0;
+/// The left column shrinks to this before anything overflows.
+const LEFT_MIN: f32 = 220.0;
 /// Share of the width that the unit list on the right takes.
 const RIGHT_SHARE: f32 = 0.38;
+/// The unit list never gets narrower (while the page is wide enough).
+const RIGHT_MIN: f32 = 300.0;
+/// The board column never gets narrower (while the page is wide enough).
+const MIDDLE_MIN: f32 = 300.0;
+/// Space between the columns.
+const COLUMN_GAP: f32 = SpaceTokens::LG;
 /// Circumradius of a hex in the unit list.
 const LIST_HEX: f32 = 34.0;
 /// Pictures are shrunk to this edge length; the hexes never draw larger.
@@ -512,7 +520,7 @@ impl CompBuilder {
     fn header(&mut self, ui: &mut egui::Ui) {
         self.keep_view_valid();
         let any_units = self.any_units();
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui
                 .add(egui::Button::selectable(
                     self.view == View::Formations,
@@ -920,19 +928,60 @@ impl CompBuilder {
     }
 }
 
-/// A column of fixed width that fills the given height with a panel.
-fn column(ui: &mut egui::Ui, width: f32, height: f32, add: impl FnOnce(&mut egui::Ui)) {
-    ui.allocate_ui_with_layout(
-        egui::vec2(width, height),
-        egui::Layout::top_down(egui::Align::Min),
-        |ui| {
-            ui.set_width(width);
-            design_system::panel_frame().show(ui, |ui| {
-                ui.set_min_size(ui.available_size());
-                add(ui);
-            });
-        },
+/// Widths of the left, middle and right column for a page `total` wide;
+/// with the two gaps they never take more than `total`. When the page
+/// gets narrow, the left column shrinks to [`LEFT_MIN`] and the right one
+/// to [`RIGHT_MIN`] so the board keeps [`MIDDLE_MIN`]; below all minimums
+/// the three shrink together.
+pub(super) fn column_widths(total: f32) -> (f32, f32, f32) {
+    let room = (total - 2.0 * COLUMN_GAP).max(0.0);
+    let minimum = LEFT_MIN + MIDDLE_MIN + RIGHT_MIN;
+    if room < minimum {
+        let scale = room / minimum;
+        return (
+            (LEFT_MIN * scale).floor(),
+            (MIDDLE_MIN * scale).floor(),
+            (RIGHT_MIN * scale).floor(),
+        );
+    }
+    let mut left = LEFT_WIDTH;
+    let mut right = (room * RIGHT_SHARE).floor().max(RIGHT_MIN);
+    let mut lacking = MIDDLE_MIN - (room - left - right);
+    if lacking > 0.0 {
+        let take = lacking.min(left - LEFT_MIN);
+        left -= take;
+        lacking -= take;
+    }
+    if lacking > 0.0 {
+        right -= lacking.min(right - RIGHT_MIN);
+    }
+    (left, (room - left - right).floor(), right)
+}
+
+/// A column exactly `width` wide that fills at least `height` with a
+/// panel. Content never pushes it wider: whatever does not fit is cut off
+/// at its edges, so the next column always starts in its place.
+fn column(ui: &mut egui::Ui, salt: &str, width: f32, height: f32, add: impl FnOnce(&mut egui::Ui)) {
+    let rect = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(width, height));
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt(salt)
+            .max_rect(rect)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
     );
+    let clip = ui.clip_rect();
+    child.set_clip_rect(egui::Rect::from_x_y_ranges(
+        rect.left().max(clip.left())..=rect.right().min(clip.right()),
+        clip.y_range(),
+    ));
+    child.set_width(width);
+    design_system::panel_frame().show(&mut child, |ui| {
+        ui.set_min_size(ui.available_size());
+        ui.set_max_width(ui.available_width());
+        add(ui);
+    });
+    let used = child.min_rect().height().max(height);
+    ui.advance_cursor_after_rect(egui::Rect::from_min_size(rect.min, egui::vec2(width, used)));
 }
 
 impl PlayerApp {
@@ -942,18 +991,17 @@ impl PlayerApp {
         builder.header(ui);
         ui.add_space(SpaceTokens::SM);
         let height = ui.available_height().max(200.0);
-        let total = ui.available_width();
-        let gap = SpaceTokens::LG;
-        let right = (total * RIGHT_SHARE).floor();
-        let middle = (total - LEFT_WIDTH - right - 2.0 * gap).max(200.0);
+        let (left, middle, right) = column_widths(ui.available_width());
         ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = gap;
-            column(ui, LEFT_WIDTH, height, |ui| builder.left_column(ui));
-            column(ui, middle, height, |ui| match builder.view {
+            ui.spacing_mut().item_spacing.x = COLUMN_GAP;
+            column(ui, "comp-left", left, height, |ui| builder.left_column(ui));
+            column(ui, "comp-middle", middle, height, |ui| match builder.view {
                 View::Formations => builder.show_board(ui),
                 View::Ascensions => builder.show_ascensions(ui),
             });
-            column(ui, right, height, |ui| builder.unit_column(ui));
+            column(ui, "comp-right", right, height, |ui| {
+                builder.unit_column(ui)
+            });
         });
         builder.skill_window(ui.ctx());
         builder.confirm_clear_all(ui.ctx());
@@ -1167,6 +1215,26 @@ fn unlock_condition(unlock: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn three_columns_always_fit_with_their_minimums() {
+        // Widths of the page at the smallest window up to large screens.
+        for total in [860.0, 900.0, 1110.0, 1920.0, 2560.0] {
+            let (left, middle, right) = column_widths(total);
+            assert!(
+                left + middle + right + 2.0 * COLUMN_GAP <= total,
+                "{total}: {left} + {middle} + {right}"
+            );
+            assert!(left >= LEFT_MIN, "{total}: left {left}");
+            assert!(middle >= MIDDLE_MIN, "{total}: middle {middle}");
+            assert!(right >= RIGHT_MIN, "{total}: right {right}");
+        }
+        // At 1920×1080 the left column keeps its full width.
+        assert_eq!(column_widths(1880.0).0, LEFT_WIDTH);
+        // Below every minimum the columns still fit.
+        let (left, middle, right) = column_widths(500.0);
+        assert!(left + middle + right + 2.0 * COLUMN_GAP <= 500.0);
+    }
 
     #[test]
     fn numbers_stand_out_in_skill_texts() {

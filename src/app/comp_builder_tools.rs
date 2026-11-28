@@ -270,7 +270,7 @@ impl CompBuilder {
             self.customize_open = true;
         }
         ui.add_space(SpaceTokens::SM);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             for (tab, label) in [
                 (LeftTab::Artifacts, tr!("comp-left-artifacts")),
                 (LeftTab::Tiles, tr!("comp-left-tiles")),
@@ -291,7 +291,7 @@ impl CompBuilder {
     }
 
     fn artifact_list(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             for (seasonal, label) in [
                 (true, tr!("comp-artifacts-seasonal")),
                 (false, tr!("comp-artifacts-pre-season")),

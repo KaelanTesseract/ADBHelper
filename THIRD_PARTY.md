@@ -98,6 +98,18 @@ them, only the release build downloads them (`scripts/Build-Assets.ps1`) and
 ships them in `ADBHelper-Assets.tar` and the installer. The app itself never
 downloads them.
 
+The boss hex pictures of the Dream Realm bosses that gacha.gg does not list
+(for example Glyphshade, Azkarion'Sol, Azora, Cinderwings, Crystal Crawler,
+Gervan and Setsahara) also come from Yaphalla's boss list
+([yaphalla.com/bosses](https://www.yaphalla.com/bosses)), under the same
+explicit exception by the maintainer, used exactly as they are. Only the
+release build reads the list and downloads the pictures
+(`examples/fetch-bosses.rs`, run by `scripts/Build-Assets.ps1`) into
+`comp/bosses/`, where they ship with `ADBHelper-Assets.tar` and the
+installer; `data/bosses.json` marks these bosses with the source `yaphalla`.
+The app never downloads them. A share picture with such a boss credits
+Yaphalla in its footer.
+
 ## Hero skills and bosses (gacha.gg)
 
 The hero skills in the Comp Builder's skill window (names, cooldowns, unlocks,
