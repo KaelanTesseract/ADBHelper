@@ -603,26 +603,9 @@ fn with_alpha(color: Rgba<u8>, alpha: f32) -> Rgba<u8> {
     Rgba([color.0[0], color.0[1], color.0[2], (alpha * 255.0) as u8])
 }
 
-/// Distance of a point to the nearest edge of a lattice of pointy-top hexes
-/// with circumradius `size`.
-fn lattice_edge(x: f32, y: f32, size: f32) -> f32 {
-    let q = (SQRT3 / 3.0 * x - y / 3.0) / size;
-    let r = (2.0 / 3.0 * y) / size;
-    let s = -q - r;
-    let (mut rq, mut rr, rs) = (q.round(), r.round(), s.round());
-    let (dq, dr, ds) = ((rq - q).abs(), (rr - r).abs(), (rs - s).abs());
-    if dq > dr && dq > ds {
-        rq = -rr - rs;
-    } else if dr > ds {
-        rr = -rq - rs;
-    }
-    let center = (size * SQRT3 * (rq + rr / 2.0), size * 1.5 * rr);
-    size * SQRT3 / 2.0 - hex_metric(x - center.0, y - center.1)
-}
-
 /// The card background: a deep gradient, a glow in the team's tint behind
-/// the board (and a red one behind the enemy side), a faint large hex
-/// pattern and a diagonal streak of light.
+/// the board (and a red one behind the enemy side) and a diagonal streak
+/// of light.
 fn draw_backdrop(
     image: &mut RgbaImage,
     tint: Rgba<u8>,
@@ -643,10 +626,6 @@ fn draw_backdrop(
         color = mix(color, tint, 0.5 * near);
         if let Some(enemy) = enemy_focus {
             color = mix(color, ENEMY_OUTLINE, 0.18 * glow(enemy, radius * 0.5));
-        }
-        let line = (1.0 - lattice_edge(fx, fy, 64.0) / 1.3).clamp(0.0, 1.0);
-        if line > 0.0 {
-            color = mix(color, WHITE, line * (0.03 + 0.06 * near));
         }
         let across = (fx + fy * 0.9 - streak) / 90.0;
         color = mix(color, WHITE, 0.035 * (-across * across).exp());
