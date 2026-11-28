@@ -537,11 +537,25 @@ mod tests {
             assert!(!reason.trim().is_empty(), "{key} has no reason");
         }
         for key in artifact_keys.iter().chain(unit_keys.iter()) {
+            let cut_from_game = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("assets/comp/game")
+                .join(if artifact_keys.contains(*key) {
+                    "artifacts"
+                } else {
+                    "units"
+                })
+                .join(format!("{key}.png"))
+                .is_file();
             assert!(
                 files.artifacts.contains_key(*key)
                     || files.units.contains_key(*key)
-                    || files.missing.contains_key(*key),
-                "{key} is neither mapped nor listed as missing"
+                    || files.missing.contains_key(*key)
+                    || cut_from_game,
+                "{key} is neither mapped, cut from the game nor listed as missing"
+            );
+            assert!(
+                !(cut_from_game && files.missing.contains_key(*key)),
+                "{key} is cut from the game but still listed as missing"
             );
         }
         for id in files.artifacts.values().chain(files.units.values()) {

@@ -46,8 +46,28 @@ pub(super) fn paint_hex(
     ));
 }
 
-/// The texture cut to the hex: the picture's square covers the hex's
-/// bounding square, so the corners outside the hex are left out.
+/// Where a point of the hex's bounding square lies in a picture of
+/// `size` (width, height): the largest square of the picture covers the
+/// bounding square, taken from the top of tall portraits (the face) and
+/// from the middle of wide pictures, so nothing is stretched.
+fn picture_uv(p: egui::Pos2, center: egui::Pos2, radius: f32, size: [usize; 2]) -> egui::Pos2 {
+    let (width, height) = (size[0].max(1) as f32, size[1].max(1) as f32);
+    let side = width.min(height);
+    let (u_span, v_span) = (side / width, side / height);
+    let u_start = (1.0 - u_span) / 2.0;
+    let v_start = if height > width {
+        0.0
+    } else {
+        (1.0 - v_span) / 2.0
+    };
+    egui::pos2(
+        u_start + ((p.x - center.x) / (2.0 * radius) + 0.5) * u_span,
+        v_start + ((p.y - center.y) / (2.0 * radius) + 0.5) * v_span,
+    )
+}
+
+/// The texture cut to the hex without stretching (see `picture_uv`); the
+/// corners outside the hex are left out.
 fn paint_picture(
     painter: &egui::Painter,
     center: egui::Pos2,
@@ -55,12 +75,8 @@ fn paint_picture(
     texture: &egui::TextureHandle,
     tint: egui::Color32,
 ) {
-    let uv = |p: egui::Pos2| {
-        egui::pos2(
-            (p.x - center.x) / (2.0 * radius) + 0.5,
-            (p.y - center.y) / (2.0 * radius) + 0.5,
-        )
-    };
+    let size = texture.size();
+    let uv = |p: egui::Pos2| picture_uv(p, center, radius, size);
     let mut mesh = egui::Mesh::with_texture(texture.id());
     for pos in std::iter::once(center).chain(hex_points(center, radius)) {
         mesh.vertices.push(egui::epaint::Vertex {
@@ -503,5 +519,24 @@ impl CompBuilder {
             None,
             egui::Stroke::new(2.0, ColorTokens::GLOW),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tall_portraits_show_their_top_square_unstretched() {
+        let center = egui::pos2(100.0, 100.0);
+        // A 180×248 portrait: the bounding square maps to the top 180×180.
+        let top_left = picture_uv(egui::pos2(80.0, 80.0), center, 20.0, [180, 248]);
+        let bottom_right = picture_uv(egui::pos2(120.0, 120.0), center, 20.0, [180, 248]);
+        assert_eq!(top_left, egui::pos2(0.0, 0.0));
+        assert!((bottom_right.x - 1.0).abs() < 1e-6);
+        assert!((bottom_right.y - 180.0 / 248.0).abs() < 1e-6);
+        // Square pictures (artifacts) use the whole picture.
+        let corner = picture_uv(egui::pos2(120.0, 120.0), center, 20.0, [64, 64]);
+        assert_eq!(corner, egui::pos2(1.0, 1.0));
     }
 }

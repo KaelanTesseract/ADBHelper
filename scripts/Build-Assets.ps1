@@ -32,6 +32,15 @@ foreach ($group in 'artifacts', 'units') {
     }
 }
 
+# Pictures cut from the game for ADBHelper (assets/comp/game), e.g. the
+# season artifacts the official package does not have.
+foreach ($group in 'artifacts', 'units') {
+    $from = Join-Path 'assets/comp/game' $group
+    if (Test-Path -LiteralPath $from) {
+        Copy-Item -Path (Join-Path $from '*.png') -Destination (Join-Path $Destination "comp/$group") -Force
+    }
+}
+
 # Every file must be a real image (PNG or WebP), never an HTML error page.
 # The bytes stay as downloaded: many portraits are WebP although they are
 # named .png, and the app opens pictures by their content (assets::open_image).

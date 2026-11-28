@@ -117,7 +117,7 @@ Heroes are recognized by the title above their name. A hero that cannot be named
 
 The **Comp Builder** tab lets you plan team compositions for 15 teams. Pick an arena preset for the board, place heroes and artifacts, and use the tile tools to mark your tiles, enemy tiles and blocked tiles. **Customize Player** sets ascension and EX weapon per hero. A duplicate check warns when a hero is used in more than one team. Right-click a hero to see its skills. The **Ascensions** view lists the heroes of a team with their ascension and EX level. **Create picture** copies a picture of the team to the clipboard or saves it as a PNG, for one team or for all teams.
 
-Pictures of artifacts and units come with ADBHelper. Season 8 artifacts and phantimals show their names until pictures are available.
+Pictures of artifacts and units come with ADBHelper. Phantimals and a few summons show their names until pictures are available.
 
 ## Fishing
 

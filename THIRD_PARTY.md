@@ -23,6 +23,11 @@ AFK Journey and its interface artwork belong to the game's publisher.
 ADBHelper is an independent tool and is not affiliated with or endorsed by the
 publisher. The crops are used only to recognize the interface.
 
+The round symbols of the twelve season artifacts in
+[`assets/comp/game/artifacts/`](assets/comp/game/artifacts/) were cut for
+ADBHelper from the game's artifact overview; the game artwork belongs to its
+publisher. The Comp Builder shows them in place of the artifacts' names.
+
 ## Application logo
 
 `assets/adbhelper-logo-v2.png` was generated for ADBHelper with an image
