@@ -752,6 +752,7 @@ impl CompBuilder {
             .collapsible(false)
             .resizable(false)
             .default_width(380.0)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .show(context, |ui| {
                 match &unit {
                     UnitId::Hero(id) => {
@@ -764,20 +765,19 @@ impl CompBuilder {
                             .show(ui, |ui| {
                                 for skill in skills {
                                     ui.label(
-                                        egui::RichText::new(format!(
-                                            "{} ({})",
-                                            skill.name,
-                                            skill.slot.to_uppercase()
-                                        ))
-                                        .strong()
-                                        .color(ColorTokens::TEXT_PRIMARY),
+                                        egui::RichText::new(skill_title(&skill.name, &skill.slot))
+                                            .strong()
+                                            .color(ColorTokens::TEXT_PRIMARY),
                                     );
                                     let mut facts = Vec::new();
                                     if let Some(seconds) = skill.cooldown_s {
                                         facts.push(tr!("comp-skill-cooldown", seconds = seconds));
                                     }
                                     if let Some(unlock) = &skill.unlock {
-                                        facts.push(tr!("comp-skill-unlock", unlock = unlock));
+                                        facts.push(tr!(
+                                            "comp-skill-unlock",
+                                            unlock = unlock_condition(unlock)
+                                        ));
                                     }
                                     if !facts.is_empty() {
                                         ui.label(
@@ -858,9 +858,36 @@ impl PlayerApp {
     }
 }
 
+/// "Name (ULT)", or only the slot when the name is unknown.
+fn skill_title(name: &str, slot: &str) -> String {
+    let slot = slot.to_uppercase();
+    if name.trim().is_empty() {
+        slot
+    } else {
+        format!("{} ({slot})", name.trim())
+    }
+}
+
+/// The stored unlock text without its leading "Unlocks at" ("Unlocks at
+/// Level 11" -> "Level 11"), so the label does not say it twice.
+fn unlock_condition(unlock: &str) -> &str {
+    let trimmed = unlock.trim();
+    trimmed
+        .strip_prefix("Unlocks at")
+        .map_or(trimmed, str::trim_start)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skill_texts_say_things_once() {
+        assert_eq!(skill_title("", "ult"), "ULT");
+        assert_eq!(skill_title("Soul Plunder", "s1"), "Soul Plunder (S1)");
+        assert_eq!(unlock_condition("Unlocks at Level 11"), "Level 11");
+        assert_eq!(unlock_condition("Legendary+"), "Legendary+");
+    }
 
     #[test]
     fn the_ascensions_view_ends_when_no_team_has_units() {
