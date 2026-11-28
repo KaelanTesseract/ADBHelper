@@ -2,9 +2,6 @@
 //! side, and the ascension row. Drawn with the same raster routines as the
 //! Hero Box picture; hexes have soft edges.
 
-// The tab draws its board from `layout`; the pictures themselves are made
-// by the copy and save buttons (Task 10). Drop this once they are wired.
-#![allow(dead_code)]
 use crate::afk_journey::progression::hero_db::{is_supreme_plus, tier_badge};
 use crate::comp::data::{artifacts, grid};
 use crate::comp::{Comp, PlayerStyle, Team, Tile, TileKind, UnitId, ViewOptions, TEAM_NAMES};
@@ -65,7 +62,9 @@ const TITLE_SIZE: f32 = 30.0;
 const FOOTER: f32 = 56.0;
 const LOGO_HEIGHT: u32 = 40;
 /// Ascension view: hero cells per row and circumradius of a hex portrait.
+#[allow(dead_code)] // The Ascensions view uses it (Task 11).
 const ROW_LIMIT: usize = 10;
+#[allow(dead_code)] // The Ascensions view uses it (Task 11).
 const ASC_HEX: f32 = 56.0;
 const TEAMS_PER_ROW: usize = 5;
 
@@ -578,6 +577,7 @@ pub fn all_teams_picture(comp: &Comp, pictures: &Pictures) -> Option<RgbaImage> 
 /// The units of a team in their numbering order: title, then a row of
 /// portraits (in hexes, or on cards when `card`; ten per row at most) with
 /// name, ascension badge and EX level. No board.
+#[allow(dead_code)] // The Ascensions view uses it (Task 11).
 pub fn ascension_picture(team: &Team, title: &str, card: bool, pictures: &Pictures) -> RgbaImage {
     let numbers = team.board.numbers();
     let mut ids: Vec<u8> = team.units.keys().copied().collect();

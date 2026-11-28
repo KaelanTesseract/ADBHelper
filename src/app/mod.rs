@@ -4,6 +4,7 @@
 mod action_settings;
 mod comp_builder;
 mod comp_builder_board;
+mod comp_builder_tools;
 mod daily_editor;
 mod dashboard;
 mod fishing_warning;

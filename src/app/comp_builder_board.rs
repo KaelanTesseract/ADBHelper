@@ -3,7 +3,9 @@
 //! click and by drag and drop.
 
 use super::comp_builder::{unit_key, CompBuilder, Drag, SkillWindow};
+use super::comp_builder_tools::artifact_at;
 use super::*;
+use crate::comp::board::Side;
 use crate::comp::data::artifacts;
 use crate::comp::{TileKind, TEAM_NAMES};
 use crate::comp_image::{self, Kind};
@@ -158,6 +160,8 @@ enum Action {
     Deselect,
     Info(u8),
     Drop(Drag, u8),
+    ChooseArtifact(Side, usize),
+    ClearArtifact(Side, usize),
 }
 
 impl CompBuilder {
@@ -184,8 +188,16 @@ impl CompBuilder {
             ui.checkbox(&mut options.hide_logo, tr!("comp-hide-logo"));
         });
         ui.add_space(SpaceTokens::SM);
-        let (rect, response) =
-            ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
+        let tools = SizeTokens::CONTROL + 2.0 * SpaceTokens::SM;
+        let size = ui.available_size() - egui::vec2(0.0, tools);
+        self.board(ui, size.max(egui::vec2(100.0, 100.0)));
+        ui.add_space(SpaceTokens::SM);
+        self.board_tools(ui);
+    }
+
+    /// The hexes of the current team in `size`, with clicks and dragging.
+    fn board(&mut self, ui: &mut egui::Ui, size: egui::Vec2) {
+        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
         let team = &self.comp.teams[self.team];
         let options = &self.comp.options;
         let items = comp_image::layout(team, options);
@@ -218,6 +230,7 @@ impl CompBuilder {
                 Kind::Artifact { .. } => None,
             })
         };
+        let artifact_at = |pos: egui::Pos2| artifact_at(&items, to_screen, scale, pos);
         let context = ui.ctx().clone();
         let pointer = context
             .pointer_latest_pos()
@@ -313,29 +326,65 @@ impl CompBuilder {
                         }
                     }
                 }
-                Kind::Artifact { slot, .. } => match slot {
-                    Some(key) => {
-                        paint_hex(
+                Kind::Artifact { side, index, slot } => {
+                    match slot {
+                        Some(key) => {
+                            paint_hex(
+                                &painter,
+                                center,
+                                radius,
+                                Some(ColorTokens::BG_SECTION),
+                                egui::Stroke::new(2.0, ColorTokens::BORDER_CONTROL),
+                            );
+                            match self.textures.get(&format!("artifact:{key}")) {
+                                Some(picture) => paint_picture(
+                                    &painter,
+                                    center,
+                                    radius - 2.0,
+                                    picture,
+                                    egui::Color32::WHITE,
+                                ),
+                                None => {
+                                    let name = artifacts()
+                                        .iter()
+                                        .find(|artifact| &artifact.key == key)
+                                        .map_or(key.as_str(), |artifact| artifact.name.as_str());
+                                    hex_text(&painter, center, radius, name, 10.0);
+                                }
+                            }
+                        }
+                        None => paint_hex(
                             &painter,
                             center,
                             radius,
-                            Some(ColorTokens::BG_SECTION),
-                            egui::Stroke::new(2.0, ColorTokens::BORDER_CONTROL),
-                        );
-                        let name = artifacts()
-                            .iter()
-                            .find(|artifact| &artifact.key == key)
-                            .map_or(key.as_str(), |artifact| artifact.name.as_str());
-                        hex_text(&painter, center, radius, name, 10.0);
+                            None,
+                            egui::Stroke::new(1.0, ColorTokens::BORDER_CONTROL),
+                        ),
                     }
-                    None => paint_hex(
-                        &painter,
-                        center,
-                        radius,
-                        None,
-                        egui::Stroke::new(1.0, ColorTokens::BORDER_CONTROL),
-                    ),
-                },
+                    let side = if *side == 0 {
+                        Side::Player
+                    } else {
+                        Side::Enemy
+                    };
+                    let this = (side, *index);
+                    if self.selected_artifact == Some(this) {
+                        paint_hex(
+                            &painter,
+                            center,
+                            radius + 1.0,
+                            None,
+                            egui::Stroke::new(2.5, ColorTokens::SELECTION),
+                        );
+                    } else if pointer.and_then(artifact_at) == Some(this) {
+                        paint_hex(
+                            &painter,
+                            center,
+                            radius + 1.0,
+                            None,
+                            egui::Stroke::new(1.5, ColorTokens::GLOW),
+                        );
+                    }
+                }
             }
         }
         // Swap marks last, so no later hex covers one.
@@ -350,21 +399,23 @@ impl CompBuilder {
         }
         let press = context.input(|input| input.pointer.press_origin());
         let mut action = None;
+        let at = response.interact_pointer_pos();
         if response.clicked() {
-            action = Some(
-                response
-                    .interact_pointer_pos()
-                    .and_then(tile_at)
-                    .map_or(Action::Deselect, Action::Click),
-            );
+            action = Some(if let Some((side, index)) = at.and_then(artifact_at) {
+                Action::ChooseArtifact(side, index)
+            } else {
+                at.and_then(tile_at).map_or(Action::Deselect, Action::Click)
+            });
         } else if response.secondary_clicked() {
-            action = response
-                .interact_pointer_pos()
-                .and_then(tile_at)
-                .filter(|id| team.units.contains_key(id))
-                .map(Action::Info);
+            action = if let Some((side, index)) = at.and_then(artifact_at) {
+                Some(Action::ClearArtifact(side, index))
+            } else {
+                at.and_then(tile_at)
+                    .filter(|id| team.units.contains_key(id))
+                    .map(Action::Info)
+            };
         }
-        if response.drag_started() {
+        if response.drag_started() && self.brush.is_none() {
             if let Some(id) = press
                 .and_then(tile_at)
                 .filter(|id| team.units.contains_key(id))
@@ -373,13 +424,29 @@ impl CompBuilder {
             }
         }
         if let Some(payload) = response.dnd_release_payload::<Drag>() {
-            if let Some(target) = pointer.and_then(tile_at) {
+            // A paint tool is active: units are not placed.
+            if let Some(target) = pointer.and_then(tile_at).filter(|_| self.brush.is_none()) {
                 action = Some(Action::Drop((*payload).clone(), target));
             }
         }
         match action {
             Some(Action::Click(id)) => self.click_tile(id),
-            Some(Action::Deselect) => self.selected_tile = None,
+            Some(Action::Deselect) => {
+                self.selected_tile = None;
+                self.selected_artifact = None;
+            }
+            Some(Action::ChooseArtifact(side, index)) => {
+                let slot = Some((side, index));
+                self.selected_artifact = if self.selected_artifact == slot {
+                    None
+                } else {
+                    slot
+                };
+                self.selected_tile = None;
+            }
+            Some(Action::ClearArtifact(side, index)) => {
+                self.comp.teams[self.team].set_artifact(side, index, None);
+            }
             Some(Action::Info(id)) => {
                 if let Some(placed) = self.comp.teams[self.team].units.get(&id) {
                     self.skill_window = Some(SkillWindow {

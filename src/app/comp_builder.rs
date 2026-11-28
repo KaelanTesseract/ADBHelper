@@ -1,9 +1,10 @@
 //! The Comp Builder tab: fifteen arena teams on their hex boards, the unit
-//! list on the right and the tools on the left (Task 10 fills those).
+//! list on the right and the tools on the left (`comp_builder_tools`).
 
 use super::*;
 use crate::afk_journey::progression::hero_db::{HeroDatabase, HeroRecord};
 use crate::afk_journey::progression::hero_portraits;
+use crate::comp::board::Side;
 use crate::comp::data::{maps, special_units};
 use crate::comp::{store, Brush, Comp, PlaceError, UnitId, MAX_HEROES_PER_SIDE, TEAM_NAMES};
 use crate::design_system::RadiusTokens;
@@ -102,6 +103,15 @@ pub(super) struct CompBuilder {
     saved: Option<Comp>,
     confirm_clear_all: bool,
     pub(super) skill_window: Option<SkillWindow>,
+    /// Artifact slot chosen on the board for the next artifact of the list.
+    pub(super) selected_artifact: Option<(Side, usize)>,
+    /// The Artifacts tab shows the pre-season ones instead of the season's.
+    pub(super) pre_season_artifacts: bool,
+    pub(super) presets_open: bool,
+    pub(super) customize_open: bool,
+    pub(super) confirm_clear_team: bool,
+    /// Folder of the last saved picture, for "Open folder".
+    pub(super) saved_folder: Option<std::path::PathBuf>,
 }
 
 /// Whether a unit fits the search text: name, faction or class contain it,
@@ -180,7 +190,11 @@ fn place_error_text(error: PlaceError) -> String {
     }
 }
 
-fn texture(context: &egui::Context, key: &str, image: image::RgbaImage) -> egui::TextureHandle {
+pub(super) fn texture(
+    context: &egui::Context,
+    key: &str,
+    image: image::RgbaImage,
+) -> egui::TextureHandle {
     let image = if image.width().max(image.height()) > TEXTURE_EDGE {
         image::imageops::thumbnail(&image, TEXTURE_EDGE, TEXTURE_EDGE)
     } else {
@@ -290,6 +304,7 @@ impl CompBuilder {
                     .insert(key.clone(), texture(context, &key, image));
             }
         }
+        self.load_artifact_textures(context);
         self.heroes = db.heroes;
     }
 
@@ -426,6 +441,7 @@ impl CompBuilder {
                 if response.clicked() && self.team != index {
                     self.team = index;
                     self.selected_tile = None;
+                    self.selected_artifact = None;
                     self.skill_window = None;
                 }
             }
@@ -455,23 +471,6 @@ impl CompBuilder {
         if clear || cancel || response.should_close() {
             self.confirm_clear_all = false;
         }
-    }
-
-    /// The left tool column; Task 10 puts the tools in.
-    fn left_column(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            for (tab, label) in [
-                (LeftTab::Artifacts, tr!("comp-left-artifacts")),
-                (LeftTab::Tiles, tr!("comp-left-tiles")),
-            ] {
-                if ui
-                    .add(egui::Button::selectable(self.left_tab == tab, label))
-                    .clicked()
-                {
-                    self.left_tab = tab;
-                }
-            }
-        });
     }
 
     /// A clickable faction or class symbol; the name stands in for a
@@ -783,6 +782,9 @@ impl PlayerApp {
         });
         builder.skill_window(ui.ctx());
         builder.confirm_clear_all(ui.ctx());
+        builder.confirm_clear_team(ui.ctx());
+        builder.presets_window(ui.ctx());
+        builder.customize_window(ui.ctx());
         builder.paint_drag(ui.ctx());
         builder.save_if_changed();
     }

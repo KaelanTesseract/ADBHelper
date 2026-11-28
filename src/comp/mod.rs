@@ -1,9 +1,5 @@
 //! Comp Builder model: UI-free data and rules for arena formations.
 
-// The tile brushes, artifact slots and team clearing are used by the left
-// column of the tab (Task 10); drop this once it is wired.
-#![allow(dead_code)]
-
 pub mod board;
 pub mod data;
 pub mod store;
