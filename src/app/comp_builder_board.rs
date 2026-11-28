@@ -215,6 +215,7 @@ enum Action {
     Click(u8),
     Deselect,
     Info(u8),
+    Remove(u8),
     Drop(Drag, u8),
     ChooseArtifact(Side, usize),
     ClearArtifact(Side, usize),
@@ -467,7 +468,14 @@ impl CompBuilder {
         let press = context.input(|input| input.pointer.press_origin());
         let mut action = None;
         let at = response.interact_pointer_pos();
-        if response.clicked() {
+        // A double click on a placed unit takes it off the board.
+        let double_clicked_unit = at
+            .and_then(tile_at)
+            .filter(|id| team.units.contains_key(id))
+            .filter(|_| response.double_clicked() && self.brush.is_none());
+        if let Some(id) = double_clicked_unit {
+            action = Some(Action::Remove(id));
+        } else if response.clicked() {
             action = Some(if let Some((side, index)) = at.and_then(artifact_at) {
                 Action::ChooseArtifact(side, index)
             } else {
@@ -513,6 +521,10 @@ impl CompBuilder {
             }
             Some(Action::ClearArtifact(side, index)) => {
                 self.comp.teams[self.team].set_artifact(side, index, None);
+            }
+            Some(Action::Remove(id)) => {
+                self.comp.teams[self.team].remove(id);
+                self.selected_tile = None;
             }
             Some(Action::Info(id)) => {
                 if let Some(placed) = self.comp.teams[self.team].units.get(&id) {
