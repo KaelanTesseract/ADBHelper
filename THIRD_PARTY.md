@@ -51,16 +51,21 @@ Mozilla's root certificate list from the
 Community Data License Agreement - Permissive 2.0:
 [`licenses/webpki-roots-CDLA-Permissive-2.0.txt`](licenses/webpki-roots-CDLA-Permissive-2.0.txt).
 
-## Hero portraits
+## Hero portraits and Comp Builder pictures
 
-The installer brings hero portraits, the seven faction symbols, the six class
-symbols and the Comp Builder pictures (artifacts and units) in `assets` next
-to `ADBHelper.exe`; the same files are published as the signed release file
-`ADBHelper-Assets.tar`, which every in-app update (and a copy without the
-installer, once) unpacks to `%APPDATA%\ADBHelper\assets`. The app never
-downloads pictures from their sources. They come from
-[arnecls/afjk-characters](https://github.com/arnecls/afjk-characters), which
-takes them from the [AFK Journey Fandom wiki](https://afk-journey.fandom.com/).
+The installer brings the pictures in `assets` next to `ADBHelper.exe`; the same
+files are published as the signed release file `ADBHelper-Assets.tar`, which
+every in-app update (and a copy without the installer, once) unpacks to
+`%APPDATA%\ADBHelperssets`. The app never downloads pictures from their
+sources; only the release build does.
+
+- Artifact and unit pictures come from the official "AFK Journey UGC Asset
+  Library", a Google Drive that the publisher Farlight provides for fan
+  content.
+- Hero portraits, the seven faction symbols and the six class symbols come from
+  [arnecls/afjk-characters](https://github.com/arnecls/afjk-characters), which
+  takes them from the [AFK Journey Fandom wiki](https://afk-journey.fandom.com/).
+
 The pictures are artwork of AFK Journey; all rights belong to its publisher.
 They are not part of this repository, carry no license, and are shown only
 inside ADBHelper.

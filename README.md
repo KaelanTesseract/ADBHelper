@@ -109,9 +109,15 @@ Start either scanner from the dashboard with AFK Journey set to English. ADBHelp
 
 ## Hero Box
 
-The **Hero Box** tab next to **Settings** shows every hero with portrait, ascension and EX weapon level, filtered by faction and class if you like. **Scan ascension and EX weapon** walks through your heroes in the Resonating Hall; set the hall's faction filter to **All** first. **Create picture** copies a picture of the shown heroes to the clipboard for Discord and saves it as `hero-box.png` in `%APPDATA%\ADBHelper`.
+The **Hero Box** tab next to **Settings** shows every hero with portrait, ascension and EX weapon level, filtered by faction and class if you like. **Scan ascension and EX weapon** walks through your heroes in the Resonating Hall; set the hall's faction filter to **All** first. **Create picture** copies a picture of the shown heroes to the clipboard for Discord and saves it as `hero-box.png` in `%APPDATA%\ADBHelper`. Hero portraits and symbols come with ADBHelper (installer or update). If they are missing, **Load pictures** fetches the picture package of your installed version from GitHub.
 
 Heroes are recognized by the title above their name. A hero that cannot be named for certain is listed under **Not recognized**; pick who it is or add it as a new hero, and later scans remember it. **Settings → Hero database** also reads current stats and skills of every owned hero into `heroes.json`.
+
+## Comp Builder
+
+The **Comp Builder** tab lets you plan team compositions for 15 teams. Pick an arena preset for the board, place heroes and artifacts, and use the tile tools to mark your tiles, enemy tiles and blocked tiles. **Customize Player** sets ascension and EX weapon per hero. A duplicate check warns when a hero is used in more than one team. Right-click a hero to see its skills. The **Ascensions** view lists the heroes of a team with their ascension and EX level. **Create picture** copies a picture of the team to the clipboard or saves it as a PNG, for one team or for all teams.
+
+Pictures of artifacts and units come with ADBHelper. Season 8 artifacts and phantimals show their names until pictures are available.
 
 ## Fishing
 
