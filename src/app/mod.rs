@@ -657,7 +657,7 @@ impl eframe::App for PlayerApp {
                             if nav_tab(
                                 ui,
                                 self.page == Page::HeroBox,
-                                "Hero Box",
+                                tr!("app-hero-box"),
                                 GeometryTokens::NAV_SETTINGS_WIDTH,
                             ) {
                                 if self.page != Page::HeroBox {
@@ -668,7 +668,7 @@ impl eframe::App for PlayerApp {
                             if nav_tab(
                                 ui,
                                 self.page == Page::CompBuilder,
-                                "Comp Builder",
+                                tr!("app-comp-builder"),
                                 GeometryTokens::NAV_SETTINGS_WIDTH,
                             ) {
                                 if self.page != Page::CompBuilder {

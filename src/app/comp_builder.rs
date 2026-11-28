@@ -47,10 +47,21 @@ pub(super) struct UnitEntry {
     pub(super) class: String,
 }
 
-/// The skill window of a unit; `tile` is set when it was opened on the board.
+/// The skill window of a unit; `on_board` is (team index, tile) when it was
+/// opened on the board.
 pub(super) struct SkillWindow {
     pub(super) unit: UnitId,
-    pub(super) tile: Option<u8>,
+    pub(super) on_board: Option<(usize, u8)>,
+}
+
+impl SkillWindow {
+    /// The team and tile "Remove" acts on: only while that tile of that team
+    /// still holds the unit the window was opened for.
+    fn removable(&self, comp: &Comp) -> Option<(usize, u8)> {
+        let (team, tile) = self.on_board?;
+        let placed = comp.teams.get(team)?.units.get(&tile)?;
+        (placed.unit == self.unit).then_some((team, tile))
+    }
 }
 
 /// What is being dragged: a unit from the list or the unit on a board tile.
@@ -311,16 +322,22 @@ impl CompBuilder {
         self.message = result.err().map(place_error_text);
     }
 
-    pub(super) fn place(&mut self, tile: u8, unit: UnitId) {
+    /// Places the unit; true when it worked.
+    pub(super) fn place(&mut self, tile: u8, unit: UnitId) -> bool {
         let result = self.comp.teams[self.team].place(tile, unit);
+        let placed = result.is_ok();
         self.report(result);
+        placed
     }
 
-    /// A unit in the list was clicked: placed on the chosen tile, else chosen.
+    /// A unit in the list was clicked: placed on the chosen tile, else
+    /// chosen. A failed placement keeps the chosen tile.
     fn click_unit(&mut self, unit: UnitId) {
-        if let Some(tile) = self.selected_tile.take() {
-            self.selected_unit = None;
-            self.place(tile, unit);
+        if let Some(tile) = self.selected_tile {
+            if self.place(tile, unit) {
+                self.selected_tile = None;
+                self.selected_unit = None;
+            }
         } else if self.selected_unit.as_ref() == Some(&unit) {
             self.selected_unit = None;
         } else {
@@ -335,8 +352,11 @@ impl CompBuilder {
             self.comp.teams[self.team].paint(tile, brush);
             return;
         }
-        if let Some(unit) = self.selected_unit.take() {
-            self.place(tile, unit);
+        if let Some(unit) = self.selected_unit.clone() {
+            // A failed placement keeps the chosen unit.
+            if self.place(tile, unit) {
+                self.selected_unit = None;
+            }
         } else if self.selected_tile == Some(tile) {
             self.selected_tile = None;
         } else if self.comp.teams[self.team].board.side(tile).is_some() {
@@ -406,6 +426,7 @@ impl CompBuilder {
                 if response.clicked() && self.team != index {
                     self.team = index;
                     self.selected_tile = None;
+                    self.skill_window = None;
                 }
             }
         });
@@ -562,7 +583,10 @@ impl CompBuilder {
             self.click_unit(unit);
         }
         if let Some(unit) = info {
-            self.skill_window = Some(SkillWindow { unit, tile: None });
+            self.skill_window = Some(SkillWindow {
+                unit,
+                on_board: None,
+            });
         }
     }
 
@@ -651,7 +675,8 @@ impl CompBuilder {
         let Some(window) = &self.skill_window else {
             return;
         };
-        let (unit, tile) = (window.unit.clone(), window.tile);
+        let unit = window.unit.clone();
+        let removable = window.removable(&self.comp);
         let mut open = true;
         let mut remove = false;
         egui::Window::new(self.unit_name(&unit))
@@ -704,13 +729,13 @@ impl CompBuilder {
                         ui.label(tr!("comp-skills-special"));
                     }
                 }
-                if tile.is_some() {
+                if removable.is_some() {
                     ui.separator();
                     remove = ui.button(tr!("comp-remove")).clicked();
                 }
             });
-        if let (true, Some(tile)) = (remove, tile) {
-            self.comp.teams[self.team].remove(tile);
+        if let (true, Some((team, tile))) = (remove, removable) {
+            self.comp.teams[team].remove(tile);
             open = false;
         }
         if !open {
@@ -776,6 +801,34 @@ mod tests {
         assert!(unit_matches(" tank ", "Thoran", "Graveborn", "Tank"));
         assert!(!unit_matches("mage", "Thoran", "Graveborn", "Tank"));
         assert!(!unit_matches("lightbearer", "Thoran", "Graveborn", "Tank"));
+    }
+
+    #[test]
+    fn remove_applies_only_to_the_unit_the_window_was_opened_for() {
+        let mut comp = Comp::new();
+        let tile = (1..=45)
+            .find(|&id| comp.teams[0].board.side(id).is_some())
+            .unwrap();
+        let hero = |id: &str| UnitId::Hero(id.to_owned());
+        comp.teams[0].place(tile, hero("a")).unwrap();
+        comp.teams[1].place(tile, hero("b")).unwrap();
+        let window = SkillWindow {
+            unit: hero("a"),
+            on_board: Some((0, tile)),
+        };
+        assert_eq!(window.removable(&comp), Some((0, tile)));
+        let other_team = SkillWindow {
+            unit: hero("a"),
+            on_board: Some((1, tile)),
+        };
+        assert_eq!(other_team.removable(&comp), None);
+        comp.teams[0].place(tile, hero("c")).unwrap();
+        assert_eq!(window.removable(&comp), None);
+        let from_list = SkillWindow {
+            unit: hero("c"),
+            on_board: None,
+        };
+        assert_eq!(from_list.removable(&comp), None);
     }
 
     #[test]

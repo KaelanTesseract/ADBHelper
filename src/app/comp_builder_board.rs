@@ -384,13 +384,14 @@ impl CompBuilder {
                 if let Some(placed) = self.comp.teams[self.team].units.get(&id) {
                     self.skill_window = Some(SkillWindow {
                         unit: placed.unit.clone(),
-                        tile: Some(id),
+                        on_board: Some((self.team, id)),
                     });
                 }
             }
             Some(Action::Drop(Drag::Unit(unit), target)) => {
-                self.selected_unit = None;
-                self.place(target, unit);
+                if self.place(target, unit) {
+                    self.selected_unit = None;
+                }
             }
             Some(Action::Drop(Drag::Tile(from), target)) => {
                 let result = self.comp.teams[self.team].move_unit(from, target);
