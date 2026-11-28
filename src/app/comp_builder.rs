@@ -150,6 +150,11 @@ pub(super) fn unit_key(unit: &UnitId) -> String {
     }
 }
 
+/// Cache key of a unit's finished hex picture.
+pub(super) fn hex_key(unit: &UnitId) -> String {
+    format!("hex:{}", unit_key(unit))
+}
+
 /// Display name of a map, from its key.
 pub(super) fn map_name(key: &str) -> String {
     let text = match key {
@@ -275,6 +280,21 @@ impl CompBuilder {
                 continue;
             }
             if let Some(image) = super::hero_box::portrait_image(hero) {
+                self.textures
+                    .insert(key.clone(), texture(context, &key, image));
+            }
+        }
+        let units = db.heroes.keys().map(|id| UnitId::Hero(id.clone())).chain(
+            special_units()
+                .iter()
+                .map(|u| UnitId::Special(u.key.clone())),
+        );
+        for unit in units {
+            let key = hex_key(&unit);
+            if self.textures.contains_key(&key) {
+                continue;
+            }
+            if let Some(image) = super::comp_builder_tools::hex_image(&unit) {
                 self.textures
                     .insert(key.clone(), texture(context, &key, image));
             }
@@ -684,7 +704,10 @@ impl CompBuilder {
                 ui.painter(),
                 center,
                 LIST_HEX - gap / 2.0,
-                self.textures.get(&key),
+                (
+                    self.textures.get(&key),
+                    self.textures.get(&hex_key(&unit.id)),
+                ),
                 &unit.name,
                 match unit.id {
                     UnitId::Hero(_) => Some(unit.faction.as_str()),

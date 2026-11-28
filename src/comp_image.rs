@@ -74,6 +74,9 @@ pub struct UnitPicture {
     /// Faction ("Wilder"); sets the colour behind the portrait. `None` or an
     /// unknown faction keeps the neutral fill.
     pub faction: Option<String>,
+    /// A finished hex picture with its own frame and background; drawn whole
+    /// instead of the portrait.
+    pub hex: Option<RgbaImage>,
 }
 
 /// How far the faction colour is darkened towards the panel colour behind a
@@ -487,17 +490,23 @@ fn render_team(
         let placed = team.units.get(id);
         if let Some(placed) = placed {
             let unit = (pictures.unit)(&placed.unit);
-            hex_fill(
-                &mut image,
-                center,
-                apothem - RING,
-                faction_backdrop(unit.faction.as_deref()).unwrap_or(PLACEHOLDER),
-            );
-            match &unit.portrait {
-                Some(portrait) => hex_picture(&mut image, portrait, center, apothem - RING, true),
-                None => name_in_hex(&mut image, center, apothem - RING, &unit.name, 13.0),
+            if let Some(hex) = &unit.hex {
+                framed_picture(&mut image, hex, center, apothem * 2.0 / SQRT3);
+            } else {
+                hex_fill(
+                    &mut image,
+                    center,
+                    apothem - RING,
+                    faction_backdrop(unit.faction.as_deref()).unwrap_or(PLACEHOLDER),
+                );
+                match &unit.portrait {
+                    Some(portrait) => {
+                        hex_picture(&mut image, portrait, center, apothem - RING, true);
+                    }
+                    None => name_in_hex(&mut image, center, apothem - RING, &unit.name, 13.0),
+                }
+                hex_ring(&mut image, center, apothem, RING, outline);
             }
-            hex_ring(&mut image, center, apothem, RING, outline);
         }
         if let Some(number) = numbers.get(id).filter(|_| options.numbers) {
             let text = number.to_string();
@@ -670,18 +679,25 @@ pub fn ascension_picture(
         }
         let apothem = ASC_HEX * SQRT3 / 2.0;
         let center = (x + TILE as f32 / 2.0, y + ASC_HEX);
-        hex_fill(
-            &mut image,
-            center,
-            apothem,
-            faction_backdrop(unit.faction.as_deref()).unwrap_or(PLACEHOLDER),
-        );
-        match &unit.portrait {
-            Some(portrait) => hex_picture(&mut image, portrait, center, apothem - RING, true),
-            None => name_in_hex(&mut image, center, apothem - RING, &unit.name, 13.0),
+        if let Some(hex) = &unit.hex {
+            framed_picture(&mut image, hex, center, ASC_HEX);
+            if gold {
+                hex_ring(&mut image, center, apothem + 2.0, 2.0, GOLD);
+            }
+        } else {
+            hex_fill(
+                &mut image,
+                center,
+                apothem,
+                faction_backdrop(unit.faction.as_deref()).unwrap_or(PLACEHOLDER),
+            );
+            match &unit.portrait {
+                Some(portrait) => hex_picture(&mut image, portrait, center, apothem - RING, true),
+                None => name_in_hex(&mut image, center, apothem - RING, &unit.name, 13.0),
+            }
+            let ring = if gold { GOLD } else { FRAME_COLOR };
+            hex_ring(&mut image, center, apothem, RING, ring);
         }
-        let ring = if gold { GOLD } else { FRAME_COLOR };
-        hex_ring(&mut image, center, apothem, RING, ring);
         if let Some(badge) = badge {
             let width = text_width(badge, TEXT_SIZE).ceil() as u32 + 14;
             rounded_rect(
@@ -730,6 +746,7 @@ mod tests {
             name: name.clone(),
             portrait: None,
             faction: None,
+            hex: None,
         }
     }
 
@@ -834,7 +851,18 @@ mod tests {
 
     #[test]
     fn the_ascension_picture_can_leave_out_the_logo() {
-        let (unit, artifact) = (named, no_artifact);
+        let hexes = std::env::var("ADBHELPER_SAMPLE_HEXES").unwrap_or_default();
+        let unit = |id: &UnitId| {
+            let hex = match id {
+                UnitId::Hero(id) => format!("{hexes}/heroes/{id}.png"),
+                UnitId::Special(key) => format!("{hexes}/units/{key}.png"),
+            };
+            UnitPicture {
+                hex: image::open(hex).ok().map(|image| image.to_rgba8()),
+                ..named(id)
+            }
+        };
+        let artifact = no_artifact;
         let mut pictures = pictures(&unit, &artifact);
         pictures.logo = load_logo();
         let team = team_with_unit(Some("Elite"));
@@ -992,16 +1020,51 @@ mod tests {
         assert_eq!(*image.get_pixel(outside.0, outside.1), BACKGROUND);
     }
 
+    #[test]
+    fn a_unit_with_a_hex_picture_is_drawn_from_it() {
+        let blue = Rgba([20, 60, 200, 255]);
+        let with_hex = |id: &UnitId| UnitPicture {
+            hex: Some(RgbaImage::from_pixel(180, 199, blue)),
+            ..named(id)
+        };
+        let artifact = no_artifact;
+        let team = team_with_unit(None);
+        let pictures = pictures(&with_hex, &artifact);
+        let image = team_picture(&team, "T", &plain(), &PlayerStyle::default(), &pictures);
+        let (cx, cy) = tile_center(&team, 1);
+        assert_eq!(*image.get_pixel(cx as u32, cy as u32), blue);
+        // No ring over the picture: a point near the hex edge keeps its colour.
+        let near_edge = (cx as u32, (cy - HEX * 0.8) as u32);
+        assert_eq!(*image.get_pixel(near_edge.0, near_edge.1), blue);
+    }
+
     /// Writes a sample picture to `ADBHELPER_SAMPLE_PICTURE` for a look.
     #[test]
     #[ignore = "writes a file for a visual check"]
     fn sample_comp_picture() {
         let path = std::env::var("ADBHELPER_SAMPLE_PICTURE").expect("ADBHELPER_SAMPLE_PICTURE");
-        let (unit, artifact) = (named, no_artifact);
+        let hexes = std::env::var("ADBHELPER_SAMPLE_HEXES").unwrap_or_default();
+        let unit = |id: &UnitId| {
+            let hex = match id {
+                UnitId::Hero(id) => format!("{hexes}/heroes/{id}.png"),
+                UnitId::Special(key) => format!("{hexes}/units/{key}.png"),
+            };
+            UnitPicture {
+                hex: image::open(hex).ok().map(|image| image.to_rgba8()),
+                ..named(id)
+            }
+        };
+        let artifact = no_artifact;
         let mut pictures = pictures(&unit, &artifact);
         pictures.logo = load_logo();
         let mut team = Team::new();
-        let names = ["Natsu Dragneel", "Lucy", "Gray Fullbuster", "Erza", "Wendy"];
+        let names = [
+            "natsu-dragneel",
+            "lucy-heartfilia",
+            "lily-may",
+            "lucca",
+            "galahad",
+        ];
         for (index, name) in names.iter().enumerate() {
             team.units
                 .insert(index as u8 * 2 + 1, placed(name, Some("Paragon 4")));

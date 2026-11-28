@@ -1,7 +1,7 @@
 # Builds ADBHelper-Assets.tar: every picture the app shows (hero portraits,
 # faction and class symbols, Comp Builder artifacts and units). Only the
 # release build downloads them; users get them with the installer or the tar.
-# Layout: portraits/, factions/, classes/, comp/artifacts/, comp/units/, assets.json
+# Layout: portraits/, factions/, classes/, comp/artifacts/, comp/units/, hexes/heroes/, hexes/units/, assets.json
 param(
     [string]$Destination = 'target/assets',
     [Parameter(Mandatory = $true)][string]$Version
@@ -29,6 +29,19 @@ foreach ($group in 'artifacts', 'units') {
         $target = Join-Path $dir "$($entry.Name).png"
         $url = "https://drive.google.com/uc?export=download&id=$($entry.Value)"
         Invoke-WebRequest -Uri $url -OutFile $target -UseBasicParsing
+    }
+}
+
+# Unit hex pictures from Yaphalla (yaphalla.com), see THIRD_PARTY.md:
+# hexes/heroes/<hero id>.png and hexes/units/<key>.png.
+$hexes = Get-Content -LiteralPath 'assets/comp/yaphalla-hexes.json' -Raw | ConvertFrom-Json
+$hexBase = 'https://res.cloudinary.com/vvib7uec/image/upload/assets/images/hexes/'
+foreach ($group in 'heroes', 'units') {
+    $dir = Join-Path $Destination "hexes/$group"
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    foreach ($entry in $hexes.$group.PSObject.Properties) {
+        $target = Join-Path $dir "$($entry.Name).png"
+        Invoke-WebRequest -Uri ($hexBase + $entry.Value) -OutFile $target -UseBasicParsing
     }
 }
 

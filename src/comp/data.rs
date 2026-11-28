@@ -504,6 +504,50 @@ mod tests {
     }
 
     #[derive(Deserialize)]
+    struct YaphallaHexes {
+        heroes: std::collections::BTreeMap<String, String>,
+        units: std::collections::BTreeMap<String, String>,
+        missing: std::collections::BTreeMap<String, String>,
+    }
+
+    #[test]
+    fn yaphalla_hex_manifest_covers_heroes_and_units() {
+        let hexes: YaphallaHexes =
+            serde_json::from_str(include_str!("../../assets/comp/yaphalla-hexes.json")).unwrap();
+        for id in [
+            "lucca",
+            "lily-may",
+            "smokey-and-meerky",
+            "galahad",
+            "natsu-dragneel",
+            "lucy-heartfilia",
+            "elijah-&-lailah",
+            "taichi-&-agumon",
+            "granny-dahnie",
+        ] {
+            assert!(hexes.heroes.contains_key(id), "no hex for {id}");
+        }
+        for unit in special_units() {
+            assert!(
+                hexes.units.contains_key(&unit.key) || hexes.missing.contains_key(&unit.key),
+                "unit {} neither matched nor listed as missing",
+                unit.key
+            );
+        }
+        for file in hexes.heroes.values().chain(hexes.units.values()) {
+            assert!(is_hex_path(file), "odd path {file}");
+        }
+        assert!(hexes.missing.contains_key("tephesia"));
+    }
+
+    fn is_hex_path(file: &str) -> bool {
+        file.starts_with("unit/")
+            && file.ends_with(".png")
+            && !file.contains("..")
+            && !file.contains('\\')
+    }
+
+    #[derive(Deserialize)]
     struct UgcFiles {
         artifacts: std::collections::BTreeMap<String, String>,
         units: std::collections::BTreeMap<String, String>,

@@ -86,6 +86,18 @@ data under the MIT License (Copyright (c) 2025 Stargazer; full text in
 [`assets/comp/units.json`](assets/comp/units.json) adds a few summons and is
 part of ADBHelper.
 
+## Unit hex pictures (Yaphalla)
+
+The finished hero and unit hex pictures of the Comp Builder, and the artifact
+hexes in [`assets/comp/game/artifacts`](assets/comp/game/artifacts), come from
+Yaphalla ([yaphalla.com](https://yaphalla.com)). The maintainer decided to use
+them exactly as they are, as an explicit exception. The artwork belongs to the
+game's publisher. The unit hexes are not stored in the repository: the list in
+[`assets/comp/yaphalla-hexes.json`](assets/comp/yaphalla-hexes.json) names
+them, only the release build downloads them (`scripts/Build-Assets.ps1`) and
+ships them in `ADBHelper-Assets.tar` and the installer. The app itself never
+downloads them.
+
 ## Rust crates
 
 All other code comes from Rust crates under the permissive licenses allowed in

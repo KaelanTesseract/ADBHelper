@@ -61,11 +61,13 @@ fn unit_picture(heroes: &BTreeMap<String, HeroRecord>, unit: &UnitId) -> UnitPic
                 name: hero.name.clone(),
                 portrait: super::hero_box::portrait_image(hero),
                 faction: Some(hero.faction.clone()),
+                hex: hex_image(unit),
             },
             None => UnitPicture {
                 name: id.clone(),
                 portrait: None,
                 faction: None,
+                hex: hex_image(unit),
             },
         },
         UnitId::Special(key) => UnitPicture {
@@ -75,7 +77,22 @@ fn unit_picture(heroes: &BTreeMap<String, HeroRecord>, unit: &UnitId) -> UnitPic
                 .map_or_else(|| key.clone(), |special| special.name.clone()),
             portrait: crate::assets::open_found(&format!("comp/units/{key}.png")),
             faction: None,
+            hex: hex_image(unit),
         },
+    }
+}
+
+/// The finished hex picture of a unit from the release pictures
+/// (`hexes/heroes/<id>.png`, `hexes/units/<key>.png`), if there is one.
+pub(super) fn hex_image(unit: &UnitId) -> Option<image::RgbaImage> {
+    crate::assets::open_found(&hex_file(unit))
+}
+
+/// Where the hex picture of a unit lies in the picture folder.
+pub(super) fn hex_file(unit: &UnitId) -> String {
+    match unit {
+        UnitId::Hero(id) => format!("hexes/heroes/{id}.png"),
+        UnitId::Special(key) => format!("hexes/units/{key}.png"),
     }
 }
 

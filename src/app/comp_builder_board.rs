@@ -2,7 +2,7 @@
 //! layout as the shared picture (`comp_image::layout`), with placing by
 //! click and by drag and drop.
 
-use super::comp_builder::{unit_key, CompBuilder, Drag, SkillWindow};
+use super::comp_builder::{hex_key, unit_key, CompBuilder, Drag, SkillWindow};
 use super::comp_builder_tools::artifact_at;
 use super::*;
 use crate::comp::board::Side;
@@ -106,6 +106,7 @@ fn paint_framed(
     center: egui::Pos2,
     radius: f32,
     texture: &egui::TextureHandle,
+    tint: egui::Color32,
 ) {
     let size = texture.size();
     let height = radius * 2.0;
@@ -115,7 +116,7 @@ fn paint_framed(
         texture.id(),
         rect,
         egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-        egui::Color32::WHITE,
+        tint,
     );
 }
 
@@ -134,17 +135,27 @@ fn hex_text(painter: &egui::Painter, center: egui::Pos2, radius: f32, text: &str
     );
 }
 
-/// A unit in a hex: its portrait, or its name without one. `dimmed` shows a
+/// A unit in a hex: its finished hex picture (the second texture), else its
+/// portrait (the first), or its name without one. `dimmed` shows a
 /// hero already placed in the team.
 pub(super) fn paint_unit(
     painter: &egui::Painter,
     center: egui::Pos2,
     radius: f32,
-    texture: Option<&egui::TextureHandle>,
+    (texture, hex): (Option<&egui::TextureHandle>, Option<&egui::TextureHandle>),
     name: &str,
     faction: Option<&str>,
     dimmed: bool,
 ) {
+    if let Some(hex) = hex {
+        let tint = if dimmed {
+            egui::Color32::from_gray(70)
+        } else {
+            egui::Color32::WHITE
+        };
+        paint_framed(painter, center, radius, hex, tint);
+        return;
+    }
     paint_hex(
         painter,
         center,
@@ -307,21 +318,33 @@ impl CompBuilder {
                     if let Some(placed) = placed {
                         let duplicate = matches!(&placed.unit,
                             crate::comp::UnitId::Hero(hero) if duplicates.contains(hero));
+                        let hex = self.textures.get(&hex_key(&placed.unit));
                         paint_unit(
                             &painter,
                             center,
-                            radius - 3.0,
-                            self.textures.get(&unit_key(&placed.unit)),
+                            if hex.is_some() { radius } else { radius - 3.0 },
+                            (self.textures.get(&unit_key(&placed.unit)), hex),
                             &self.unit_name(&placed.unit),
                             self.unit_faction(&placed.unit),
                             false,
                         );
-                        let ring = if duplicate {
-                            egui::Stroke::new(3.5, DUPLICATE)
-                        } else {
-                            egui::Stroke::new(2.5, color(outline))
-                        };
-                        paint_hex(&painter, center, radius, None, ring);
+                        if duplicate {
+                            paint_hex(
+                                &painter,
+                                center,
+                                radius + 1.0,
+                                None,
+                                egui::Stroke::new(3.5, DUPLICATE),
+                            );
+                        } else if hex.is_none() {
+                            paint_hex(
+                                &painter,
+                                center,
+                                radius,
+                                None,
+                                egui::Stroke::new(2.5, color(outline)),
+                            );
+                        }
                     }
                     if self.selected_tile == Some(*id) {
                         paint_hex(
@@ -375,7 +398,13 @@ impl CompBuilder {
                 Kind::Artifact { side, index, slot } => {
                     match slot {
                         Some(key) => match self.textures.get(&format!("artifact:{key}")) {
-                            Some(picture) => paint_framed(&painter, center, radius, picture),
+                            Some(picture) => paint_framed(
+                                &painter,
+                                center,
+                                radius,
+                                picture,
+                                egui::Color32::WHITE,
+                            ),
                             None => {
                                 paint_hex(
                                     &painter,
@@ -530,7 +559,10 @@ impl CompBuilder {
             &painter,
             pos,
             30.0,
-            self.textures.get(&unit_key(&unit)),
+            (
+                self.textures.get(&unit_key(&unit)),
+                self.textures.get(&hex_key(&unit)),
+            ),
             &self.unit_name(&unit),
             self.unit_faction(&unit),
             false,
