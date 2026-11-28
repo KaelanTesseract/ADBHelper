@@ -10,8 +10,10 @@ use crate::hero_box_image::{
     BACKGROUND, BADGE, FRAME_COLOR, GOLD, LIGHT, MUTED, PANEL, PLACEHOLDER, TEXT_SIZE, TILE,
     TILE_HEIGHT,
 };
+use crate::localization::tr;
 use crate::text_raster::{draw_text, text_width};
 use image::{imageops, Rgba, RgbaImage};
+use std::collections::BTreeMap;
 
 /// Fills of the own hexes ("Customize Player").
 pub const BACKGROUNDS: [Rgba<u8>; 10] = [
@@ -100,11 +102,20 @@ pub fn faction_backdrop(faction: Option<&str>) -> Option<Rgba<u8>> {
     Some(Rgba([mix(0), mix(1), mix(2), 255]))
 }
 
+/// Looks up the symbol of a faction.
+pub type FactionIcon<'a> = dyn Fn(&str) -> Option<RgbaImage> + 'a;
+
 /// Where the pictures come from; the caller loads them.
 pub struct Pictures<'a> {
     pub unit: &'a dyn Fn(&UnitId) -> UnitPicture,
     pub artifact: &'a dyn Fn(&str) -> Option<RgbaImage>,
     pub logo: Option<RgbaImage>,
+    /// The symbol of a faction ("Wilder"); without it the faction strip
+    /// shows coloured hexes.
+    pub faction_icon: Option<&'a FactionIcon<'a>>,
+    /// Display name of a map from its key, for the footer of the team
+    /// picture; without it the footer names no map.
+    pub map_name: Option<&'a dyn Fn(&str) -> String>,
 }
 
 /// The ADBHelper logo, scaled down to what the pictures need.
@@ -339,11 +350,16 @@ fn visible(team: &Team, options: &ViewOptions) -> Vec<(u8, Tile, (i32, i32))> {
 
 /// Extent of the items as (left, top, right, bottom); all zero without items.
 pub(crate) fn extent(items: &[Item]) -> (f32, f32, f32, f32) {
-    if items.is_empty() {
+    extent_of(items.iter())
+}
+
+/// `extent` of some of the items.
+fn extent_of<'a>(items: impl Iterator<Item = &'a Item> + Clone) -> (f32, f32, f32, f32) {
+    if items.clone().next().is_none() {
         return (0.0, 0.0, 0.0, 0.0);
     }
     let fold = |f: &dyn Fn(&Item) -> f32, pick: fn(f32, f32) -> f32, start: f32| {
-        items.iter().map(f).fold(start, pick)
+        items.clone().map(f).fold(start, pick)
     };
     (
         fold(&|i| i.center.0 - i.radius * SQRT3 / 2.0, f32::min, f32::MAX),
@@ -419,21 +435,67 @@ pub(crate) fn layout(team: &Team, options: &ViewOptions) -> Vec<Item> {
     items
 }
 
-/// The layout moved into a picture with margin, title and optional footer.
+/// The circumradius of the artifact hexes in the share picture.
+const ART_PIC: f32 = 44.0;
+/// Room under an artifact hex for its name.
+const ART_LABEL: f32 = 26.0;
+const ART_SIDE_GAP: f32 = 22.0;
+
+/// Moves the artifacts of the layout into their own column beside the board
+/// (own on the left, enemy on the right, turned by `inverted`), centred
+/// vertically on the board, larger than on the Comp Builder board.
+fn place_artifacts(items: &mut [Item], options: &ViewOptions) {
+    let tiles = extent_of(items.iter().filter(|i| matches!(i.kind, Kind::Tile { .. })));
+    let (left, top, right, bottom) = tiles;
+    let middle = (top + bottom) / 2.0;
+    let apothem = ART_PIC * SQRT3 / 2.0;
+    let cell = ART_PIC * 2.0 + ART_LABEL;
+    for side in 0..2 {
+        let column: Vec<usize> = items
+            .iter()
+            .enumerate()
+            .filter(|(_, i)| matches!(i.kind, Kind::Artifact { side: s, .. } if s == side))
+            .map(|(index, _)| index)
+            .collect();
+        if column.is_empty() {
+            continue;
+        }
+        let on_left = (side == 0) != options.inverted;
+        let x = if on_left {
+            left - ART_SIDE_GAP - apothem
+        } else {
+            right + ART_SIDE_GAP + apothem
+        };
+        let first = middle - (column.len() as f32 * cell - ART_LABEL + 6.0) / 2.0 + ART_PIC;
+        for (row, index) in column.into_iter().enumerate() {
+            items[index].center = (x, first + row as f32 * cell);
+            items[index].radius = ART_PIC;
+        }
+    }
+}
+
+/// The layout moved into a picture with margin, header and optional footer.
 fn scene(team: &Team, options: &ViewOptions, footer: bool) -> Scene {
     let mut items = layout(team, options);
-    let (min_x, min_y, max_x, max_y) = extent(&items);
+    place_artifacts(&mut items, options);
+    let (min_x, min_y, max_x, mut max_y) = extent(&items);
+    for item in items
+        .iter()
+        .filter(|i| matches!(i.kind, Kind::Artifact { .. }))
+    {
+        max_y = max_y.max(item.center.1 + item.radius + ART_LABEL);
+    }
     for item in &mut items {
         item.center = (
-            item.center.0 + MARGIN - min_x,
-            item.center.1 + MARGIN + TITLE_HEIGHT - min_y,
+            item.center.0 + CARD_MARGIN - min_x,
+            item.center.1 + CARD_MARGIN + CARD_HEADER - min_y,
         );
     }
     let footer = if footer { FOOTER } else { 0.0 };
     Scene {
         items,
-        width: (max_x - min_x + 2.0 * MARGIN).ceil() as u32,
-        height: (max_y - min_y + 2.0 * MARGIN + TITLE_HEIGHT + footer).ceil() as u32,
+        width: (max_x - min_x + 2.0 * CARD_MARGIN).ceil() as u32,
+        height: (max_y - min_y + 2.0 * CARD_MARGIN + CARD_HEADER + footer).ceil() as u32,
     }
 }
 
@@ -505,28 +567,452 @@ pub(crate) fn wrap_lines(text: &str, width: f32, measure: impl Fn(&str) -> f32) 
     lines.split_off(start)
 }
 
+// ------------------------------------------------------------ card look
+
+const CARD_MARGIN: f32 = 28.0;
+const CARD_TITLE_SIZE: f32 = 34.0;
+const CARD_HEADER: f32 = 66.0;
+/// Space the comment panel keeps left of its text (accent bar and quote).
+const COMMENT_INSET: f32 = 32.0;
+const NAME_SIZE: f32 = 11.0;
+const NAME_PILL_WIDTH: f32 = 88.0;
+const SWATCH_TOP: Rgba<u8> = Rgba([17, 20, 28, 255]);
+const SWATCH_BOTTOM: Rgba<u8> = Rgba([8, 9, 13, 255]);
+const FALLBACK_TINT: Rgba<u8> = Rgba([64, 170, 168, 255]);
+const WHITE: Rgba<u8> = Rgba([255, 255, 255, 255]);
+const BLACK: Rgba<u8> = Rgba([0, 0, 0, 255]);
+
+fn mix(from: Rgba<u8>, to: Rgba<u8>, amount: f32) -> Rgba<u8> {
+    let channel = |i: usize| {
+        let (a, b) = (f32::from(from.0[i]), f32::from(to.0[i]));
+        (a + (b - a) * amount).round().clamp(0.0, 255.0) as u8
+    };
+    Rgba([channel(0), channel(1), channel(2), 255])
+}
+
+/// Lighter for a positive `amount`, darker for a negative one.
+fn shade(color: Rgba<u8>, amount: f32) -> Rgba<u8> {
+    if amount >= 0.0 {
+        mix(color, WHITE, amount)
+    } else {
+        mix(color, BLACK, -amount)
+    }
+}
+
+fn with_alpha(color: Rgba<u8>, alpha: f32) -> Rgba<u8> {
+    Rgba([color.0[0], color.0[1], color.0[2], (alpha * 255.0) as u8])
+}
+
+/// Distance of a point to the nearest edge of a lattice of pointy-top hexes
+/// with circumradius `size`.
+fn lattice_edge(x: f32, y: f32, size: f32) -> f32 {
+    let q = (SQRT3 / 3.0 * x - y / 3.0) / size;
+    let r = (2.0 / 3.0 * y) / size;
+    let s = -q - r;
+    let (mut rq, mut rr, rs) = (q.round(), r.round(), s.round());
+    let (dq, dr, ds) = ((rq - q).abs(), (rr - r).abs(), (rs - s).abs());
+    if dq > dr && dq > ds {
+        rq = -rr - rs;
+    } else if dr > ds {
+        rr = -rq - rs;
+    }
+    let center = (size * SQRT3 * (rq + rr / 2.0), size * 1.5 * rr);
+    size * SQRT3 / 2.0 - hex_metric(x - center.0, y - center.1)
+}
+
+/// The card background: a deep gradient, a glow in the team's tint behind
+/// the board (and a red one behind the enemy side), a faint large hex
+/// pattern and a diagonal streak of light.
+fn draw_backdrop(
+    image: &mut RgbaImage,
+    tint: Rgba<u8>,
+    focus: (f32, f32),
+    enemy_focus: Option<(f32, f32)>,
+) {
+    let (width, height) = (image.width() as f32, image.height() as f32);
+    let radius = (width.max(height) * 0.7).max(1.0);
+    let streak = width * 0.8 + height * 0.1;
+    for (x, y, pixel) in image.enumerate_pixels_mut() {
+        let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+        let glow = |center: (f32, f32), reach: f32| {
+            let distance = ((fx - center.0).powi(2) + (fy - center.1).powi(2)).sqrt() / reach;
+            (1.0 - distance).clamp(0.0, 1.0).powi(2)
+        };
+        let near = glow(focus, radius);
+        let mut color = mix(SWATCH_TOP, SWATCH_BOTTOM, fy / height);
+        color = mix(color, tint, 0.5 * near);
+        if let Some(enemy) = enemy_focus {
+            color = mix(color, ENEMY_OUTLINE, 0.18 * glow(enemy, radius * 0.5));
+        }
+        let line = (1.0 - lattice_edge(fx, fy, 64.0) / 1.3).clamp(0.0, 1.0);
+        if line > 0.0 {
+            color = mix(color, WHITE, line * (0.03 + 0.06 * near));
+        }
+        let across = (fx + fy * 0.9 - streak) / 90.0;
+        color = mix(color, WHITE, 0.035 * (-across * across).exp());
+        *pixel = color;
+    }
+}
+
+/// A soft glow around a hex: full `strength` at the edge, fading to nothing
+/// `spread` further out.
+fn hex_halo(
+    image: &mut RgbaImage,
+    center: (f32, f32),
+    apothem: f32,
+    spread: f32,
+    color: Rgba<u8>,
+    strength: f32,
+) {
+    for (x, y) in hex_pixels(center, apothem + spread) {
+        let distance = hex_metric(x as f32 + 0.5 - center.0, y as f32 + 0.5 - center.1) - apothem;
+        if distance >= spread {
+            continue;
+        }
+        let fade = (1.0 - distance.max(0.0) / spread).clamp(0.0, 1.0);
+        blend(image, x, y, color, strength * fade * fade);
+    }
+}
+
+/// Glow just inside the edge of a hex.
+fn hex_inner_glow(
+    image: &mut RgbaImage,
+    center: (f32, f32),
+    apothem: f32,
+    width: f32,
+    color: Rgba<u8>,
+    strength: f32,
+) {
+    for (x, y) in hex_pixels(center, apothem) {
+        let depth = apothem - hex_metric(x as f32 + 0.5 - center.0, y as f32 + 0.5 - center.1);
+        if !(0.0..width).contains(&depth) {
+            continue;
+        }
+        let fade = 1.0 - depth / width;
+        blend(image, x, y, color, strength * fade * fade);
+    }
+}
+
+/// A hex filled with a gradient: `depth` lighter at the top, darker at the
+/// bottom.
+fn hex_fill_shaded(
+    image: &mut RgbaImage,
+    center: (f32, f32),
+    apothem: f32,
+    color: Rgba<u8>,
+    depth: f32,
+) {
+    let reach = apothem * 2.0 / SQRT3;
+    for (x, y) in hex_pixels(center, apothem) {
+        let coverage = hex_coverage(x, y, center, apothem);
+        if coverage > 0.0 {
+            let side = ((y as f32 + 0.5 - center.1) / reach).clamp(-1.0, 1.0);
+            blend(image, x, y, shade(color, -side * depth), coverage);
+        }
+    }
+}
+
+/// The frame of a hex with a lighter top edge and a darker bottom edge.
+fn hex_ring_shaded(
+    image: &mut RgbaImage,
+    center: (f32, f32),
+    apothem: f32,
+    width: f32,
+    color: Rgba<u8>,
+) {
+    let reach = apothem * 2.0 / SQRT3;
+    for (x, y) in hex_pixels(center, apothem) {
+        let outer = hex_coverage(x, y, center, apothem);
+        let inner = hex_coverage(x, y, center, apothem - width);
+        let coverage = outer * (1.0 - inner);
+        if coverage > 0.0 {
+            let side = ((y as f32 + 0.5 - center.1) / reach).clamp(-1.0, 1.0);
+            let mut shaded = shade(color, -side * 0.3);
+            shaded.0[3] = color.0[3];
+            blend(image, x, y, shaded, coverage);
+        }
+    }
+}
+
+fn disc(image: &mut RgbaImage, (cx, cy): (f32, f32), radius: f32, color: Rgba<u8>) {
+    for (x, y) in hex_pixels((cx, cy), radius) {
+        let distance = ((x as f32 + 0.5 - cx).powi(2) + (y as f32 + 0.5 - cy).powi(2)).sqrt();
+        blend(image, x, y, color, radius + 0.5 - distance);
+    }
+}
+
+/// `text` shortened until it fits `room`: the whole text, else its first
+/// word, else that word with "…".
+fn short_name(text: &str, room: f32, size: f32) -> String {
+    let fits = |t: &str| text_width(t, size) <= room;
+    if fits(text) {
+        return text.to_owned();
+    }
+    let first = text.split_whitespace().next().unwrap_or(text);
+    if fits(first) {
+        return first.to_owned();
+    }
+    let mut cut = first.to_owned();
+    while cut.pop().is_some() {
+        let candidate = format!("{}…", cut.trim_end());
+        if fits(&candidate) {
+            return candidate;
+        }
+    }
+    String::new()
+}
+
+/// A dark translucent label with light text, `top` being its upper edge.
+fn name_pill(image: &mut RgbaImage, cx: f32, top: f32, text: &str, size: f32, room: f32) {
+    let text = short_name(text, room, size);
+    if text.is_empty() {
+        return;
+    }
+    let width = text_width(&text, size) + 14.0;
+    let height = size + 6.0;
+    let rect = (
+        (cx - width / 2.0).max(0.0) as u32,
+        top.max(0.0) as u32,
+        width as u32,
+        height as u32,
+    );
+    rounded_rect(image, rect, height / 2.0, Rgba([5, 7, 11, 205]));
+    centered_text(image, cx, top + size + 1.0, size, &text, LIGHT);
+}
+
+/// A line from `x0` to `x1` that fades out towards the right.
+fn fading_line(image: &mut RgbaImage, (x0, x1): (f32, f32), y: f32, color: Rgba<u8>) {
+    let length = (x1 - x0).max(1.0);
+    for x in x0 as u32..x1 as u32 {
+        let fade = 1.0 - (x as f32 - x0) / length;
+        for row in 0..2 {
+            blend(
+                image,
+                x,
+                y as u32 + row,
+                color,
+                0.95 * fade.powf(1.4) + 0.05,
+            );
+        }
+    }
+}
+
+/// The faction composition shown at the right of the header.
+struct Strip {
+    factions: Vec<(String, usize, Option<RgbaImage>)>,
+    heroes: String,
+}
+
+const STRIP_ICON: u32 = 26;
+const STRIP_GAP: f32 = 16.0;
+
+impl Strip {
+    fn count_width(count: usize) -> f32 {
+        text_width(&count.to_string(), 17.0)
+    }
+
+    fn pill_width(&self) -> f32 {
+        text_width(&self.heroes, 14.0) + 24.0
+    }
+
+    fn width(&self) -> f32 {
+        let groups: f32 = self
+            .factions
+            .iter()
+            .map(|(_, count, _)| STRIP_ICON as f32 + 6.0 + Self::count_width(*count) + STRIP_GAP)
+            .sum();
+        groups + self.pill_width()
+    }
+
+    fn draw(&self, image: &mut RgbaImage, right: f32, middle: f32) {
+        let mut x = right - self.width();
+        for (faction, count, icon) in &self.factions {
+            let color = known_faction_color(faction).unwrap_or(LIGHT);
+            let icon_center = (x + STRIP_ICON as f32 / 2.0, middle);
+            match icon {
+                Some(icon) => {
+                    let scaled = imageops::resize(
+                        icon,
+                        STRIP_ICON,
+                        STRIP_ICON,
+                        imageops::FilterType::Triangle,
+                    );
+                    imageops::overlay(
+                        image,
+                        &scaled,
+                        x as i64,
+                        (middle - STRIP_ICON as f32 / 2.0) as i64,
+                    );
+                }
+                None => hex_fill(image, icon_center, 11.0, color),
+            }
+            x += STRIP_ICON as f32 + 6.0;
+            draw_text(image, x, middle + 6.0, 17.0, &count.to_string(), color);
+            x += Self::count_width(*count) + STRIP_GAP;
+        }
+        let width = self.pill_width();
+        rounded_rect(
+            image,
+            (x as u32, (middle - 13.0) as u32, width as u32, 26),
+            13.0,
+            Rgba([255, 255, 255, 26]),
+        );
+        draw_text(image, x + 12.0, middle + 5.0, 14.0, &self.heroes, LIGHT);
+    }
+}
+
+/// Faction names with their number of heroes, the most heroes first.
+fn faction_counts(factions: &[&str]) -> Vec<(String, usize)> {
+    let mut counts: Vec<(String, usize)> = Vec::new();
+    for faction in factions {
+        match counts.iter_mut().find(|(name, _)| name == faction) {
+            Some((_, count)) => *count += 1,
+            None => counts.push(((*faction).to_owned(), 1)),
+        }
+    }
+    counts.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+    counts
+}
+
+fn draw_card_title(image: &mut RgbaImage, title: &str, tint: Rgba<u8>) {
+    let baseline = CARD_MARGIN + 30.0;
+    draw_text(
+        image,
+        CARD_MARGIN + 2.0,
+        baseline + 2.0,
+        CARD_TITLE_SIZE,
+        title,
+        Rgba([0, 0, 0, 150]),
+    );
+    // Twice, a little apart: a bolder stroke.
+    draw_text(
+        image,
+        CARD_MARGIN + 0.8,
+        baseline,
+        CARD_TITLE_SIZE,
+        title,
+        LIGHT,
+    );
+    draw_text(image, CARD_MARGIN, baseline, CARD_TITLE_SIZE, title, LIGHT);
+    fading_line(
+        image,
+        (CARD_MARGIN, image.width() as f32 - CARD_MARGIN),
+        CARD_MARGIN + 44.0,
+        shade(tint, 0.1),
+    );
+}
+
+/// Lets the scene grow to `width`, keeping the board centred.
+fn widen(scene: &mut Scene, width: u32) {
+    if width <= scene.width {
+        return;
+    }
+    let shift = (width - scene.width) as f32 / 2.0;
+    for item in &mut scene.items {
+        item.center.0 += shift;
+    }
+    scene.width = width;
+}
+
 /// Makes room for the team comment between title and board and returns its
 /// lines; nothing for an empty comment.
 fn make_room_for_comment(scene: &mut Scene, comment: &str) -> Vec<String> {
     if comment.trim().is_empty() {
         return Vec::new();
     }
-    let width = (scene.width as f32 - 2.0 * MARGIN).max(MIN_COMMENT_WIDTH);
-    let lines = wrap_lines(comment, width, |text| text_width(text, COMMENT_SIZE));
-    let extra = lines.len() as f32 * COMMENT_LINE + COMMENT_GAP;
+    let width = (scene.width as f32 - 2.0 * CARD_MARGIN).max(MIN_COMMENT_WIDTH);
+    let lines = wrap_lines(comment, width - COMMENT_INSET - 16.0, |text| {
+        text_width(text, COMMENT_SIZE)
+    });
+    if lines.is_empty() {
+        return lines;
+    }
+    let extra = comment_height(&lines) + COMMENT_GAP;
     for item in &mut scene.items {
         item.center.1 += extra;
     }
-    scene.width = scene.width.max((width + 2.0 * MARGIN).ceil() as u32);
+    widen(scene, (width + 2.0 * CARD_MARGIN).ceil() as u32);
     scene.height += extra.ceil() as u32;
     lines
 }
 
-fn draw_comment(image: &mut RgbaImage, lines: &[String]) {
-    let top = MARGIN + TITLE_HEIGHT - COMMENT_GAP;
+fn comment_height(lines: &[String]) -> f32 {
+    lines.len() as f32 * COMMENT_LINE + 12.0
+}
+
+/// The comment in a rounded note panel with an accent bar and a quote mark.
+fn draw_comment(image: &mut RgbaImage, lines: &[String], tint: Rgba<u8>) {
+    if lines.is_empty() {
+        return;
+    }
+    let top = CARD_MARGIN + CARD_HEADER - COMMENT_GAP;
+    let widest = lines
+        .iter()
+        .map(|line| text_width(line, COMMENT_SIZE))
+        .fold(0.0, f32::max);
+    let width = (widest + COMMENT_INSET + 18.0).ceil() as u32;
+    let height = comment_height(lines).ceil() as u32;
+    let (x, y) = (CARD_MARGIN as u32, top as u32);
+    rounded_rect(image, (x, y, width, height), 9.0, Rgba([255, 255, 255, 20]));
+    rounded_rect(image, (x, y, 4, height), 2.0, tint);
+    draw_text(
+        image,
+        CARD_MARGIN + 10.0,
+        top + 36.0,
+        40.0,
+        "\u{201C}",
+        with_alpha(tint, 0.85),
+    );
     for (index, line) in lines.iter().enumerate() {
-        let baseline = top + COMMENT_SIZE + index as f32 * COMMENT_LINE;
-        draw_text(image, MARGIN, baseline, COMMENT_SIZE, line, MUTED);
+        let baseline = top + 6.0 + COMMENT_SIZE + index as f32 * COMMENT_LINE;
+        let color = shade(MUTED, 0.2);
+        draw_text(
+            image,
+            CARD_MARGIN + COMMENT_INSET,
+            baseline,
+            COMMENT_SIZE,
+            line,
+            color,
+        );
+    }
+}
+
+/// The map on the left, the logo and "ADBHelper" on the right.
+fn draw_footer(
+    image: &mut RgbaImage,
+    map: Option<&str>,
+    tint: Rgba<u8>,
+    logo: Option<&RgbaImage>,
+    hide_logo: bool,
+) {
+    let (width, height) = (image.width() as f32, image.height() as f32);
+    let top = height - FOOTER;
+    for x in CARD_MARGIN as u32..(width - CARD_MARGIN) as u32 {
+        blend(image, x, top as u32, WHITE, 0.07);
+    }
+    let middle = top + FOOTER / 2.0 + 1.0;
+    if let Some(map) = map.filter(|map| !map.is_empty()) {
+        hex_fill(image, (CARD_MARGIN + 8.0, middle), 7.0, tint);
+        draw_text(image, CARD_MARGIN + 24.0, middle + 5.5, 16.0, map, MUTED);
+    }
+    if hide_logo {
+        return;
+    }
+    let label = "ADBHelper";
+    let label_width = text_width(label, 16.0);
+    let mut right = width - CARD_MARGIN - label_width;
+    draw_text(image, right, middle + 5.5, 16.0, label, MUTED);
+    if let Some(logo) = logo {
+        let logo_height = 30;
+        let logo_width = (logo.width() * logo_height / logo.height().max(1)).max(1);
+        let scaled = imageops::resize(
+            logo,
+            logo_width,
+            logo_height,
+            imageops::FilterType::Triangle,
+        );
+        right -= logo_width as f32 + 8.0;
+        imageops::overlay(image, &scaled, right as i64, (middle - 15.0) as i64);
     }
 }
 
@@ -537,28 +1023,159 @@ fn render_team(
     style: &PlayerStyle,
     pictures: &Pictures,
     footer: bool,
+    fit: Option<(u32, u32)>,
 ) -> RgbaImage {
     let mut scene = scene(team, options, footer);
+    // Every placed unit on a shown tile, asked for once.
+    let units: BTreeMap<u8, UnitPicture> = scene
+        .items
+        .iter()
+        .filter_map(|item| match &item.kind {
+            Kind::Tile { id, .. } => team
+                .units
+                .get(id)
+                .map(|placed| (*id, (pictures.unit)(&placed.unit))),
+            Kind::Artifact { .. } => None,
+        })
+        .collect();
+    // Heroes on the own tiles: their factions give the tint and the strip.
+    let mut heroes = 0;
+    let mut factions: Vec<&str> = Vec::new();
+    for item in &scene.items {
+        let Kind::Tile { id, tile } = &item.kind else {
+            continue;
+        };
+        let (Some(unit), Some(placed)) = (units.get(id), team.units.get(id)) else {
+            continue;
+        };
+        if tile.kind == TileKind::Player && matches!(placed.unit, UnitId::Hero(_)) {
+            heroes += 1;
+            let known = unit
+                .faction
+                .as_deref()
+                .filter(|faction| known_faction_color(faction).is_some());
+            factions.extend(known);
+        }
+    }
+    let counts = faction_counts(&factions);
+    let tint = counts
+        .first()
+        .and_then(|(faction, _)| known_faction_color(faction))
+        .unwrap_or(FALLBACK_TINT);
+    let strip = (heroes > 0).then(|| Strip {
+        factions: counts
+            .iter()
+            .map(|(faction, count)| {
+                let icon = pictures.faction_icon.and_then(|icon| icon(faction));
+                (faction.clone(), *count, icon)
+            })
+            .collect(),
+        heroes: tr!("comp-picture-heroes", count = heroes),
+    });
+    let title_width = text_width(title, CARD_TITLE_SIZE);
+    if let Some(strip) = &strip {
+        let needed = 2.0 * CARD_MARGIN + title_width + 32.0 + strip.width();
+        widen(&mut scene, needed.ceil() as u32);
+    }
     let comment = make_room_for_comment(&mut scene, &team.comment);
+    if let Some((width, height)) = fit {
+        widen(&mut scene, width);
+        if height > scene.height {
+            // Spare room goes half above, half below the board.
+            let shift = (height - scene.height) as f32 / 2.0;
+            for item in &mut scene.items {
+                item.center.1 += shift;
+            }
+            scene.height = height;
+        }
+    }
+    let board = extent_of(
+        scene
+            .items
+            .iter()
+            .filter(|i| matches!(i.kind, Kind::Tile { .. })),
+    );
+    let enemy: Vec<(f32, f32)> = scene
+        .items
+        .iter()
+        .filter(|i| matches!(i.kind, Kind::Tile { tile, .. } if tile.kind == TileKind::Enemy))
+        .map(|i| i.center)
+        .collect();
+    let enemy_focus = (!enemy.is_empty()).then(|| {
+        let n = enemy.len() as f32;
+        (
+            enemy.iter().map(|c| c.0).sum::<f32>() / n,
+            enemy.iter().map(|c| c.1).sum::<f32>() / n,
+        )
+    });
     let mut image = RgbaImage::from_pixel(scene.width.max(1), scene.height.max(1), BACKGROUND);
+    draw_backdrop(
+        &mut image,
+        tint,
+        ((board.0 + board.2) / 2.0, (board.1 + board.3) / 2.0),
+        enemy_focus,
+    );
+    draw_card_title(&mut image, title, tint);
+    if let Some(strip) = &strip {
+        strip.draw(
+            &mut image,
+            scene.width as f32 - CARD_MARGIN,
+            CARD_MARGIN + 17.0,
+        );
+    }
+    draw_comment(&mut image, &comment, tint);
+
     let numbers = team.board.numbers();
-    draw_title(&mut image, title);
-    draw_comment(&mut image, &comment);
     let apothem = HEX * SQRT3 / 2.0 - HEX_GAP / 2.0;
+    let unit_color = |id: &u8, outline: Rgba<u8>| {
+        units
+            .get(id)
+            .and_then(|unit| unit.faction.as_deref())
+            .and_then(known_faction_color)
+            .unwrap_or(outline)
+    };
+    // Shadows and glows first, so no hex is covered by a neighbour's.
+    for item in &scene.items {
+        let Kind::Tile { id, tile } = &item.kind else {
+            continue;
+        };
+        if units.contains_key(id) {
+            let (_, outline) = tile_style(*tile, style);
+            let (x, y) = item.center;
+            hex_halo(&mut image, (x, y + 6.0), apothem, 10.0, BLACK, 0.6);
+            let glow = unit_color(id, outline);
+            hex_halo(&mut image, item.center, apothem, 13.0, glow, 0.5);
+        }
+    }
     for item in &scene.items {
         let center = item.center;
         let Kind::Tile { id, tile } = &item.kind else {
             continue;
         };
         let (fill, outline) = tile_style(*tile, style);
+        let placed = units.get(id);
         if let Some(fill) = fill {
-            hex_fill(&mut image, center, apothem, fill);
+            let free_own = placed.is_none() && tile.kind == TileKind::Player;
+            let fill = if free_own {
+                mix(fill, BLACK, 0.45)
+            } else {
+                fill
+            };
+            hex_fill_shaded(&mut image, center, apothem, fill, 0.16);
+            if placed.is_none() {
+                let strength = if free_own { 0.34 } else { 0.14 };
+                hex_inner_glow(&mut image, center, apothem - 1.0, 12.0, outline, strength);
+            }
+            let ring = if free_own {
+                with_alpha(outline, 0.7)
+            } else {
+                outline
+            };
+            hex_ring_shaded(&mut image, center, apothem, RING, ring);
+        } else {
+            hex_ring(&mut image, center, apothem, 2.0, outline);
         }
-        let ring = if fill.is_some() { RING } else { 2.0 };
-        hex_ring(&mut image, center, apothem, ring, outline);
-        let placed = team.units.get(id);
-        if let Some(placed) = placed {
-            let unit = (pictures.unit)(&placed.unit);
+        if let Some(unit) = placed {
             if let Some(hex) = &unit.hex {
                 framed_picture(&mut image, hex, center, apothem * 2.0 / SQRT3);
             } else {
@@ -574,68 +1191,96 @@ fn render_team(
                     }
                     None => name_in_hex(&mut image, center, apothem - RING, &unit.name, 13.0),
                 }
-                hex_ring(&mut image, center, apothem, RING, outline);
+                hex_ring_shaded(&mut image, center, apothem, RING, outline);
             }
+        }
+    }
+    // Labels and markers last, so no later hex can cut into them.
+    for item in &scene.items {
+        let center = item.center;
+        let Kind::Tile { id, tile } = &item.kind else {
+            continue;
+        };
+        let placed = units.get(id);
+        if let Some(unit) = placed {
+            name_pill(
+                &mut image,
+                center.0,
+                center.1 + HEX * 0.52,
+                &unit.name,
+                NAME_SIZE,
+                NAME_PILL_WIDTH - 14.0,
+            );
         }
         if let Some(number) = numbers.get(id).filter(|_| options.numbers) {
             let text = number.to_string();
             if placed.is_some() {
-                let width = text_width(&text, 11.0) + 10.0;
-                let pill = (
-                    (center.0 - width / 2.0) as u32,
-                    (center.1 + HEX * 0.45) as u32,
-                    width as u32,
-                    16,
-                );
-                rounded_rect(&mut image, pill, 8.0, BADGE);
-                let baseline = center.1 + HEX * 0.45 + 12.5;
-                centered_text(&mut image, center.0, baseline, 11.0, &text, LIGHT);
+                let badge = (center.0 - 28.0, center.1 - 26.0);
+                disc(&mut image, badge, 9.5, Rgba([5, 7, 11, 215]));
+                centered_text(&mut image, badge.0, badge.1 + 4.0, 11.0, &text, LIGHT);
             } else {
                 let baseline = center.1 + HEX * 0.55;
-                centered_text(&mut image, center.0, baseline, 14.0, &text, MUTED);
+                let color = with_alpha(MUTED, 0.8);
+                centered_text(&mut image, center.0, baseline, 14.0, &text, color);
             }
         }
-    }
-    // Swap symbols last, so no later hex can cut into one.
-    for item in &scene.items {
-        let Kind::Tile { tile, .. } = &item.kind else {
-            continue;
-        };
         if tile.hero_swap && matches!(tile.kind, TileKind::Player | TileKind::Enemy) {
-            let (x, y) = item.center;
-            swap_symbol(&mut image, (x + 14.0, y - 26.0));
+            swap_symbol(&mut image, (center.0 + 14.0, center.1 - 26.0));
         }
     }
-    draw_artifacts(&mut image, &scene, pictures);
-    if footer && !options.hide_logo {
-        draw_logo(&mut image, &pictures.logo);
+    draw_artifacts(&mut image, &scene, pictures, tint);
+    if footer {
+        let map = pictures.map_name.map(|name| name(&team.map));
+        draw_footer(
+            &mut image,
+            map.as_deref(),
+            tint,
+            pictures.logo.as_ref(),
+            options.hide_logo,
+        );
     }
     image
 }
 
-fn draw_artifacts(image: &mut RgbaImage, scene: &Scene, pictures: &Pictures) {
-    let apothem = ART_HEX * SQRT3 / 2.0 - HEX_GAP / 2.0;
+/// The artifacts in slots of their own: a glow, the picture, the name under
+/// it. Empty slots (when shown) are faint outlines.
+fn draw_artifacts(image: &mut RgbaImage, scene: &Scene, pictures: &Pictures, tint: Rgba<u8>) {
     for item in &scene.items {
-        let Kind::Artifact { slot, .. } = &item.kind else {
+        let Kind::Artifact { slot, side, .. } = &item.kind else {
             continue;
         };
         let center = item.center;
+        let apothem = item.radius * SQRT3 / 2.0 - HEX_GAP / 2.0;
+        let color = if *side == 0 { tint } else { ENEMY_OUTLINE };
         let Some(key) = slot else {
+            hex_fill_shaded(image, center, apothem, Rgba([14, 16, 22, 255]), 0.1);
+            hex_inner_glow(image, center, apothem, 10.0, GRID_LINE, 0.5);
             hex_ring(image, center, apothem, 2.0, GRID_LINE);
             continue;
         };
-        if let Some(picture) = (pictures.artifact)(key) {
-            // The picture carries its own frame.
-            framed_picture(image, &picture, center, apothem * 2.0 / SQRT3);
-            continue;
-        }
-        hex_fill(image, center, apothem, PANEL);
+        hex_halo(image, (center.0, center.1 + 5.0), apothem, 9.0, BLACK, 0.6);
+        hex_halo(image, center, apothem, 14.0, color, 0.45);
         let name = artifacts()
             .iter()
             .find(|a| &a.key == key)
             .map_or(key.as_str(), |a| a.name.as_str());
-        name_in_hex(image, center, apothem, name, 10.0);
-        hex_ring(image, center, apothem, 2.0, FRAME_COLOR);
+        if let Some(picture) = (pictures.artifact)(key) {
+            // The picture carries its own frame.
+            hex_fill(image, center, apothem, PANEL);
+            framed_picture(image, &picture, center, apothem * 2.0 / SQRT3);
+        } else {
+            hex_fill_shaded(image, center, apothem, PANEL, 0.16);
+            name_in_hex(image, center, apothem, name, 11.0);
+            hex_ring_shaded(image, center, apothem, 2.0, FRAME_COLOR);
+        }
+        name_pill(
+            image,
+            center.0,
+            center.1 + item.radius + 4.0,
+            name,
+            12.0,
+            item.radius * SQRT3 + 20.0,
+        );
     }
 }
 
@@ -648,25 +1293,39 @@ pub fn team_picture(
     style: &PlayerStyle,
     pictures: &Pictures,
 ) -> RgbaImage {
-    render_team(team, title, options, style, pictures, true)
+    render_team(team, title, options, style, pictures, true, None)
 }
 
-/// Every team that has something in it, up to five per row, each with its
-/// name and comment on top, in the order of the tabs. `None` when all teams
-/// are empty. Options and style are those saved in `comp`.
+/// Every team that has something in it, up to five per row, each as its own
+/// card (name, comment, board) in the order of the tabs. `None` when all
+/// teams are empty. Options and style are those saved in `comp`.
 pub fn all_teams_picture(comp: &Comp, pictures: &Pictures) -> Option<RgbaImage> {
-    let cells: Vec<RgbaImage> = comp
+    let teams: Vec<(String, &Team)> = comp
         .teams
         .iter()
         .enumerate()
         .filter(|(_, team)| !team.is_empty())
-        .map(|(index, team)| {
-            let title = team.title(index);
-            render_team(team, &title, &comp.options, &comp.style, pictures, false)
-        })
+        .map(|(index, team)| (team.title(index), team))
         .collect();
+    let draw = |fit: Option<(u32, u32)>| -> Vec<RgbaImage> {
+        teams
+            .iter()
+            .map(|(title, team)| {
+                let (options, style) = (&comp.options, &comp.style);
+                render_team(team, title, options, style, pictures, false, fit)
+            })
+            .collect()
+    };
+    let mut cells = draw(None);
     let cell_width = cells.iter().map(RgbaImage::width).max()?;
     let cell_height = cells.iter().map(RgbaImage::height).max()?;
+    // Every card as large as the largest, so the backgrounds line up.
+    if cells
+        .iter()
+        .any(|cell| cell.width() != cell_width || cell.height() != cell_height)
+    {
+        cells = draw(Some((cell_width, cell_height)));
+    }
     let columns = cells.len().min(TEAMS_PER_ROW) as u32;
     let rows = cells.len().div_ceil(TEAMS_PER_ROW) as u32;
     let footer = if comp.options.hide_logo {
@@ -677,16 +1336,28 @@ pub fn all_teams_picture(comp: &Comp, pictures: &Pictures) -> Option<RgbaImage> 
     let mut image = RgbaImage::from_pixel(
         columns * cell_width,
         rows * cell_height + footer,
-        BACKGROUND,
+        SWATCH_BOTTOM,
     );
     for (index, cell) in cells.iter().enumerate() {
         let column = (index % TEAMS_PER_ROW) as u32;
         let row = (index / TEAMS_PER_ROW) as u32;
         let (x, y) = (column * cell_width, row * cell_height);
         imageops::replace(&mut image, cell, i64::from(x), i64::from(y));
+        // A fine line between the cards.
+        if column > 0 {
+            for line in y..y + cell_height {
+                blend(&mut image, x, line, WHITE, 0.08);
+            }
+        }
     }
     if !comp.options.hide_logo {
-        draw_logo(&mut image, &pictures.logo);
+        draw_footer(
+            &mut image,
+            None,
+            FALLBACK_TINT,
+            pictures.logo.as_ref(),
+            false,
+        );
     }
     Some(image)
 }
@@ -806,6 +1477,8 @@ mod tests {
             unit,
             artifact,
             logo: None,
+            faction_icon: None,
+            map_name: None,
         }
     }
 
@@ -987,7 +1660,7 @@ mod tests {
         // Right under the title: the board starts there without a comment,
         // the comment's first line with one.
         let band = |image: &RgbaImage, rows: u32| -> Vec<Rgba<u8>> {
-            let top = (MARGIN + TITLE_HEIGHT - COMMENT_GAP) as u32;
+            let top = (CARD_MARGIN + CARD_HEADER - COMMENT_GAP) as u32;
             (top..top + rows)
                 .flat_map(|y| (0..image.width()).map(move |x| (x, y)))
                 .map(|(x, y)| *image.get_pixel(x, y))
@@ -995,10 +1668,13 @@ mod tests {
         };
         let line = COMMENT_LINE as u32;
         assert_ne!(band(&with, 2 * line), band(&without, 2 * line));
-        assert!(band(&without, COMMENT_GAP as u32)
-            .iter()
-            .all(|p| *p == BACKGROUND));
-        assert!(band(&with, line).iter().any(|p| *p != BACKGROUND));
+        let light = |image: &RgbaImage| {
+            band(image, line)
+                .iter()
+                .filter(|p| p.0[..3].iter().all(|c| *c > 120))
+                .count()
+        };
+        assert!(light(&with) > light(&without) + 20, "comment text expected");
         // Blank comments draw nothing.
         team.comment = " \n ".into();
         let blank = team_picture(&team, "Push", &plain(), &style, &pictures);
@@ -1140,7 +1816,7 @@ mod tests {
                 _ => None,
             })
             .expect("artifact slot");
-        let height = (ART_HEX * SQRT3 / 2.0 - HEX_GAP / 2.0) * 4.0 / SQRT3;
+        let height = (ART_PIC * SQRT3 / 2.0 - HEX_GAP / 2.0) * 4.0 / SQRT3;
         let half_width = height * 0.9 / 2.0;
         assert_eq!(*image.get_pixel(cx as u32, cy as u32), red);
         // Whole picture, no hex clipping: the corner of its box is filled.
@@ -1149,9 +1825,9 @@ mod tests {
             (cy - height / 2.0 + 3.0) as u32,
         );
         assert_eq!(*image.get_pixel(corner.0, corner.1), red);
-        // Aspect kept, no stretching: just outside the width stays background.
+        // Aspect kept, no stretching: just outside the width is not the picture.
         let outside = ((cx + half_width + 3.0) as u32, cy as u32);
-        assert_eq!(*image.get_pixel(outside.0, outside.1), BACKGROUND);
+        assert_ne!(*image.get_pixel(outside.0, outside.1), red);
     }
 
     #[test]
@@ -1233,5 +1909,168 @@ mod tests {
         imageops::replace(&mut sheet, &board, 0, 0);
         imageops::replace(&mut sheet, &row, 0, i64::from(board.height()));
         sheet.save(path).expect("save");
+    }
+
+    #[test]
+    #[ignore = "writes files for a visual check"]
+    fn sample_design_pictures() {
+        let assets = std::env::var("ADBHELPER_SAMPLE_ASSETS").expect("ADBHELPER_SAMPLE_ASSETS");
+        let out = std::env::var("ADBHELPER_SAMPLE_DIR").expect("ADBHELPER_SAMPLE_DIR");
+        let heroes = [
+            ("aliceth", "Wilder"),
+            ("alna", "Wilder"),
+            ("alsa", "Graveborn"),
+            ("aneva", "Lightbearer"),
+            ("antandra", "Wilder"),
+            ("arden", "Mauler"),
+            ("aster", "Celestial"),
+        ];
+        let unit = |id: &UnitId| {
+            let UnitId::Hero(key) = id else {
+                return named(id);
+            };
+            let faction = heroes
+                .iter()
+                .find(|(h, _)| h == key)
+                .map(|(_, f)| (*f).to_owned());
+            let mut name = key.clone();
+            name[..1].make_ascii_uppercase();
+            UnitPicture {
+                name,
+                faction,
+                hex: image::open(format!("{assets}/hexes/heroes/{key}.png"))
+                    .ok()
+                    .map(|image| image.to_rgba8()),
+                ..named(id)
+            }
+        };
+        let artifact = |key: &str| {
+            image::open(format!("{assets}/comp/artifacts/{key}.png"))
+                .ok()
+                .map(|image| image.to_rgba8())
+        };
+        let icon = |faction: &str| {
+            image::open(format!("{assets}/factions/{}.png", faction.to_lowercase()))
+                .ok()
+                .map(|image| image.to_rgba8())
+        };
+        let map = |key: &str| format!("Map: {key}");
+        let mut pictures = pictures(&unit, &artifact);
+        pictures.logo = load_logo();
+        pictures.faction_icon = Some(&icon);
+        pictures.map_name = Some(&map);
+        let own: Vec<u8> = grid()
+            .iter()
+            .map(|(id, _)| *id)
+            .filter(|id| Team::new().board.tile(*id).kind == TileKind::Player)
+            .collect();
+        let enemy: Vec<u8> = grid()
+            .iter()
+            .map(|(id, _)| *id)
+            .filter(|id| Team::new().board.tile(*id).kind == TileKind::Enemy)
+            .collect();
+        let team = |name: &str, comment: &str, take: usize, shift: usize| {
+            let mut team = Team::new();
+            team.name = name.into();
+            team.comment = comment.into();
+            for (index, id) in own.iter().take(take).enumerate() {
+                let hero = heroes[(index + shift) % heroes.len()].0;
+                team.units.insert(*id, placed(hero, None));
+            }
+            team.artifacts[0][0] = Some("bladestorm".into());
+            team
+        };
+        let style = PlayerStyle::default();
+        let mut one = team("Dream Realm", "Boss <50%", 5, 0);
+        let a = team_picture(
+            &one,
+            "Dream Realm",
+            &ViewOptions::default(),
+            &style,
+            &pictures,
+        );
+        a.save(format!("{out}/design-a.png")).expect("save a");
+        for (index, id) in enemy.iter().take(3).enumerate() {
+            one.units.insert(*id, placed(heroes[index + 3].0, None));
+        }
+        let options = ViewOptions {
+            enemy: true,
+            grid: true,
+            ..ViewOptions::default()
+        };
+        let b = team_picture(&one, "Dream Realm", &options, &style, &pictures);
+        b.save(format!("{out}/design-b.png")).expect("save b");
+        let mut comp = Comp::new();
+        comp.teams = vec![
+            team("Dream Realm", "Boss <50%", 5, 0),
+            team(
+                "Arena Rush",
+                "Fast burst, swap the tank when the boss enrages.",
+                4,
+                2,
+            ),
+            team("Backup", "", 3, 4),
+        ];
+        let c = all_teams_picture(&comp, &pictures).expect("teams");
+        c.save(format!("{out}/design-c.png")).expect("save c");
+    }
+
+    #[test]
+    fn a_placed_unit_gets_a_name_label_under_it() {
+        let artifact = no_artifact;
+        let team = team_with_unit(None);
+        let draw = |name: &'static str| {
+            let unit = move |id: &UnitId| UnitPicture {
+                name: name.into(),
+                ..named(id)
+            };
+            let pictures = pictures(&unit, &artifact);
+            let image = team_picture(&team, "T", &plain(), &PlayerStyle::default(), &pictures);
+            let (cx, cy) = tile_center(&team, 1);
+            let (x0, y0) = ((cx - 40.0) as u32, (cy + HEX * 0.52) as u32);
+            (0..16)
+                .flat_map(|dy| (0..80).map(move |dx| (x0 + dx, y0 + dy)))
+                .map(|(x, y)| *image.get_pixel(x, y))
+                .collect::<Vec<_>>()
+        };
+        assert_ne!(draw("Lucy"), draw("Natsu"));
+        assert!(draw("Lucy")
+            .iter()
+            .any(|p| p.0[..3].iter().all(|c| *c > 150)));
+    }
+
+    #[test]
+    fn the_tint_follows_the_dominant_faction() {
+        let artifact = no_artifact;
+        let mut team = Team::new();
+        let own = grid()
+            .iter()
+            .map(|(id, _)| *id)
+            .find(|id| team.board.tile(*id).kind == TileKind::Player)
+            .expect("an own tile");
+        team.units.insert(own, placed("Natsu Dragneel", None));
+        let draw = |faction: &'static str| {
+            let unit = move |id: &UnitId| UnitPicture {
+                faction: Some(faction.into()),
+                ..named(id)
+            };
+            let pictures = pictures(&unit, &artifact);
+            team_picture(
+                &team,
+                "T",
+                &ViewOptions::default(),
+                &PlayerStyle::default(),
+                &pictures,
+            )
+        };
+        let (wilder, graveborn) = (draw("Wilder"), draw("Graveborn"));
+        // In the top margin above the board centre, where only the glow shows.
+        let at = (wilder.width() / 2, 2);
+        let (a, b) = (
+            wilder.get_pixel(at.0, at.1),
+            graveborn.get_pixel(at.0, at.1),
+        );
+        assert_ne!(a, b);
+        assert!(i32::from(b.0[0]) > i32::from(a.0[0]));
     }
 }

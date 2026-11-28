@@ -111,6 +111,8 @@ pub(super) fn team_picture(
         unit: &unit,
         artifact: &artifact_picture,
         logo: comp_image::load_logo(),
+        faction_icon: Some(&crate::afk_journey::progression::hero_portraits::faction_icon),
+        map_name: Some(&map_name),
     };
     let title = comp.teams[team].title(team);
     comp_image::team_picture(
@@ -133,6 +135,8 @@ pub(super) fn ascension_team_picture(
         unit: &unit,
         artifact: &artifact_picture,
         logo: comp_image::load_logo(),
+        faction_icon: Some(&crate::afk_journey::progression::hero_portraits::faction_icon),
+        map_name: Some(&map_name),
     };
     let title = comp.teams[team].title(team);
     comp_image::ascension_picture(
@@ -154,6 +158,8 @@ fn all_teams_picture(
         unit: &unit,
         artifact: &artifact_picture,
         logo: comp_image::load_logo(),
+        faction_icon: Some(&crate::afk_journey::progression::hero_portraits::faction_icon),
+        map_name: Some(&map_name),
     };
     comp_image::all_teams_picture(comp, &pictures)
 }

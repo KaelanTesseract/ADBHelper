@@ -830,3 +830,5 @@ comp-picture-saved = Bild gespeichert: { $path }
 comp-picture-save-failed = Das Bild konnte nicht gespeichert werden: { $error }
 comp-all-teams-done = Bild aller Teams kopiert und gespeichert: { $path }
 comp-all-teams-empty = Alle Teams sind leer.
+
+comp-picture-heroes = Helden: { $count }

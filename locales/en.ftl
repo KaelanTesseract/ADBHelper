@@ -830,3 +830,5 @@ comp-picture-saved = Picture saved: { $path }
 comp-picture-save-failed = The picture could not be saved: { $error }
 comp-all-teams-done = Picture of all teams copied and saved: { $path }
 comp-all-teams-empty = All teams are empty.
+
+comp-picture-heroes = Heroes: { $count }
