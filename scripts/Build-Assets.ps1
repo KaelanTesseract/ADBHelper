@@ -1,0 +1,56 @@
+# Builds ADBHelper-Assets.tar: every picture the app shows (hero portraits,
+# faction and class symbols, Comp Builder artifacts and units). Only the
+# release build downloads them; users get them with the installer or the tar.
+# Layout: portraits/, factions/, classes/, comp/artifacts/, comp/units/, assets.json
+param(
+    [string]$Destination = 'target/assets',
+    [Parameter(Mandatory = $true)][string]$Version
+)
+$ErrorActionPreference = 'Stop'
+Set-Location (Split-Path -Parent $PSScriptRoot)
+
+if (Test-Path -LiteralPath $Destination) { Remove-Item -LiteralPath $Destination -Recurse -Force }
+New-Item -ItemType Directory -Path $Destination -Force | Out-Null
+
+# Hero portraits, faction symbols, class symbols.
+& ./scripts/Fetch-Portraits.ps1 -Destination (Join-Path $Destination 'portraits')
+# Fetch-Portraits keeps factions/ and classes/ below its destination; move them up.
+foreach ($sub in 'factions', 'classes') {
+    $from = Join-Path $Destination "portraits/$sub"
+    if (Test-Path -LiteralPath $from) { Move-Item -LiteralPath $from -Destination (Join-Path $Destination $sub) }
+}
+
+# Comp Builder pictures from the Drive list.
+$ugc = Get-Content -LiteralPath 'assets/comp/ugc-files.json' -Raw | ConvertFrom-Json
+foreach ($group in 'artifacts', 'units') {
+    $dir = Join-Path $Destination "comp/$group"
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    foreach ($entry in $ugc.$group.PSObject.Properties) {
+        $target = Join-Path $dir "$($entry.Name).png"
+        $url = "https://drive.google.com/uc?export=download&id=$($entry.Value)"
+        Invoke-WebRequest -Uri $url -OutFile $target -UseBasicParsing
+    }
+}
+
+# Every file must be a real image (PNG or WebP), never an HTML error page.
+$root = (Resolve-Path -LiteralPath $Destination).Path
+$files = [ordered]@{}
+foreach ($file in Get-ChildItem -LiteralPath $root -Recurse -File | Sort-Object FullName) {
+    $bytes = [System.IO.File]::ReadAllBytes($file.FullName)
+    $png = $bytes.Length -ge 8 -and $bytes[0] -eq 0x89 -and $bytes[1] -eq 0x50 -and $bytes[2] -eq 0x4E -and $bytes[3] -eq 0x47
+    $webp = $bytes.Length -ge 12 -and [System.Text.Encoding]::ASCII.GetString($bytes, 0, 4) -eq 'RIFF' -and [System.Text.Encoding]::ASCII.GetString($bytes, 8, 4) -eq 'WEBP'
+    if (-not ($png -or $webp)) { throw "$($file.FullName) is not an image." }
+    $relative = ($file.FullName.Substring($root.Length).TrimStart([char]92, [char]47)).Replace([string][char]92, '/')
+    $files[$relative] = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+$manifest = [ordered]@{ version = $Version; files = $files } | ConvertTo-Json -Depth 4
+[System.IO.File]::WriteAllText((Join-Path $root 'assets.json'), $manifest, (New-Object System.Text.UTF8Encoding($false)))
+
+New-Item -ItemType Directory -Path 'dist' -Force | Out-Null
+$tar = Join-Path 'dist' 'ADBHelper-Assets.tar'
+if (Test-Path -LiteralPath $tar) { Remove-Item -LiteralPath $tar -Force }
+tar.exe -cf $tar -C $Destination .
+if ($LASTEXITCODE -ne 0) { throw 'tar failed.' }
+$hash = (Get-FileHash -LiteralPath $tar -Algorithm SHA256).Hash.ToLowerInvariant()
+Set-Content -LiteralPath "$tar.sha256" -Value "$hash  ADBHelper-Assets.tar" -Encoding ascii
+Write-Host "$($files.Count) pictures packed into $tar"

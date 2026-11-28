@@ -12,7 +12,7 @@ param([Parameter(Mandatory = $true)][string]$Version)
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path -Parent $PSScriptRoot)
 if ($Version -notmatch '^v\d+\.\d+\.\d+$') { throw 'Use a release tag such as v0.4.11.' }
-$files = @('ADBHelper-Windows-x64.exe', 'ADBHelper-Setup-x64.exe')
+$files = @('ADBHelper-Windows-x64.exe', 'ADBHelper-Setup-x64.exe', 'ADBHelper-Assets.tar')
 $work = Join-Path ([System.IO.Path]::GetTempPath()) ("adbhelper-sign-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $work | Out-Null
 try {
