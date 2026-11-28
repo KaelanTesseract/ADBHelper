@@ -28,6 +28,8 @@ pub(super) struct HeroBox {
     filter: HeroFilter,
     /// Result of a portrait download running in the background.
     download: Option<std::sync::Arc<std::sync::Mutex<Option<String>>>>,
+    /// The player's name at the top of the picture; kept in settings.json.
+    pub(super) player_name: String,
     /// Heroes a scan could not name for certain, waiting for the user.
     unrecognized: Vec<Unrecognized>,
     /// Every hero of the database as (id, name), sorted by name, to pick from.
@@ -147,6 +149,18 @@ fn sorted(db: HeroDatabase) -> Vec<HeroRecord> {
     heroes
 }
 
+/// The stored faction symbols by faction name, for the picture.
+fn faction_icons() -> std::collections::BTreeMap<String, image::RgbaImage> {
+    hero_portraits::FACTIONS
+        .iter()
+        .filter_map(|faction| {
+            let file = hero_portraits::faction_icon(faction)?;
+            let icon = image::open(file).ok()?.to_rgba8();
+            Some(((*faction).to_owned(), icon))
+        })
+        .collect()
+}
+
 /// The downloaded portrait, else the hall card or profile cut from the scan.
 fn portrait_image(hero: &HeroRecord) -> Option<image::RgbaImage> {
     let file = hero_portraits::web_portrait(&hero.name)
@@ -220,13 +234,15 @@ impl PlayerApp {
                 portrait: portrait_image(hero),
                 supreme_plus: is_s_plus(hero),
                 badge: badge_of(hero),
+                faction: hero.faction.clone(),
             })
             .collect();
         if heroes.is_empty() {
             self.hero_box.message = Some(tr!("app-hero-box-nothing-scanned").into());
             return;
         }
-        let picture = hero_box_image::compose(&heroes);
+        let picture =
+            hero_box_image::compose(&heroes, &faction_icons(), &self.hero_box.player_name);
         let saved = crate::settings::file("hero-box.png")
             .map_err(|error| error.to_string())
             .and_then(|path| {
@@ -446,6 +462,15 @@ impl PlayerApp {
         card(ui, |ui| {
             self.hero_box_scan_controls(ui);
             ui.horizontal(|ui| {
+                ui.label(tr!("app-hero-box-player-name"));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.hero_box.player_name)
+                        .hint_text(tr!("app-hero-box-player-name-hint"))
+                        .char_limit(40)
+                        .desired_width(220.0),
+                );
+            });
+            ui.horizontal(|ui| {
                 if ui
                     .add_enabled(
                         !self.hero_box.heroes.is_empty(),
@@ -536,7 +561,7 @@ impl PlayerApp {
 
     fn hero_tile(&self, ui: &mut egui::Ui, hero: &HeroRecord) {
         let (rect, response) =
-            ui.allocate_exact_size(egui::vec2(TILE, TILE_HEIGHT + 20.0), egui::Sense::hover());
+            ui.allocate_exact_size(egui::vec2(TILE, TILE_HEIGHT + 34.0), egui::Sense::hover());
         let painter = ui.painter_at(rect);
         let portrait = egui::Rect::from_min_size(rect.min, egui::vec2(TILE, TILE_HEIGHT));
         match self.hero_box.textures.get(&hero.name) {
@@ -573,7 +598,8 @@ impl PlayerApp {
             egui::Stroke::new(1.5, egui::Color32::from_rgb(92, 98, 112)),
             egui::StrokeKind::Inside,
         );
-        // One line under the picture: ascension | name | EX weapon stars.
+        // Under the picture: ascension | name | EX weapon level, and the rest
+        // of a long name on a second line.
         let line_y = portrait.bottom() + 10.0;
         let small = egui::FontId::proportional(11.0);
         let mut left = rect.left();
@@ -606,30 +632,23 @@ impl PlayerApp {
             right -= 3.0;
         }
         let name_color = egui::Color32::from_gray(if hero.owned { 200 } else { 130 });
-        let name = painter.layout_no_wrap(hero.name.clone(), small.clone(), name_color);
         let room = (right - left).max(0.0);
-        let shown = if name.size().x <= room {
-            name
-        } else {
-            let mut text: String = hero.name.clone();
-            loop {
-                text.pop();
-                let candidate = painter.layout_no_wrap(
-                    format!("{}…", text.trim_end()),
-                    small.clone(),
-                    name_color,
-                );
-                if candidate.size().x <= room || text.is_empty() {
-                    break candidate;
-                }
-            }
+        let width = |text: &str| {
+            painter
+                .layout_no_wrap(text.to_owned(), small.clone(), name_color)
+                .size()
+                .x
         };
-        let x = left + (room - shown.size().x).max(0.0) / 2.0;
-        painter.galley(
-            egui::pos2(x, line_y - shown.size().y / 2.0),
-            shown,
-            name_color,
-        );
+        let (first, second) = hero_box_image::name_lines(&hero.name, room, TILE, width);
+        for (text, y, from, space) in [
+            (Some(first), line_y, left, room),
+            (second, line_y + 14.0, rect.left(), TILE),
+        ] {
+            let Some(text) = text else { continue };
+            let galley = painter.layout_no_wrap(text, small.clone(), name_color);
+            let x = from + (space - galley.size().x).max(0.0) / 2.0;
+            painter.galley(egui::pos2(x, y - galley.size().y / 2.0), galley, name_color);
+        }
         response.on_hover_text(&hero.name);
     }
 }
@@ -689,5 +708,26 @@ mod tests {
         ];
         assert_eq!(choices(&heroes, |hero| &hero.faction), ["Graveborn"]);
         assert_eq!(choices(&heroes, |hero| &hero.class), ["Support", "Tank"]);
+    }
+
+    #[test]
+    #[ignore = "writes the picture of the user's own heroes to ADBHELPER_SAMPLE_PICTURE"]
+    fn picture_of_the_stored_heroes() {
+        let path = std::env::var_os("ADBHELPER_SAMPLE_PICTURE").expect("output path");
+        let heroes: Vec<hero_box_image::BoxHero> = sorted(HeroDatabase::load_quietly())
+            .iter()
+            .filter(|hero| hero.owned)
+            .map(|hero| hero_box_image::BoxHero {
+                name: hero.name.clone(),
+                ex_level: ex_level_of(hero),
+                portrait: portrait_image(hero),
+                supreme_plus: is_s_plus(hero),
+                badge: badge_of(hero),
+                faction: hero.faction.clone(),
+            })
+            .collect();
+        hero_box_image::compose(&heroes, &faction_icons(), "")
+            .save(path)
+            .unwrap();
     }
 }

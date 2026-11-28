@@ -53,9 +53,9 @@ Community Data License Agreement - Permissive 2.0:
 
 ## Hero portraits
 
-The installer brings hero portraits for the Hero Box (`portraits` next to
-`ADBHelper.exe`); heroes it does not cover are downloaded once to
-`%APPDATA%\ADBHelper\heroes\portraits\web`. They come from
+The installer brings hero portraits and the seven faction symbols for the
+Hero Box (`portraits` next to `ADBHelper.exe`); whatever it does not cover is
+downloaded once to `%APPDATA%\ADBHelper\heroes\portraits\web`. They come from
 [arnecls/afjk-characters](https://github.com/arnecls/afjk-characters), which
 takes them from the [AFK Journey Fandom wiki](https://afk-journey.fandom.com/).
 The pictures are artwork of AFK Journey; all rights belong to its publisher.

@@ -444,6 +444,10 @@ pub(super) fn scan(
     if count == 0 {
         return Err(tr!("hero-db-no-hero-read").into());
     }
+    // Every hero was walked, so the heroes behind old misread names were
+    // read again; their leftovers go.
+    db.drop_old_leftovers();
+    save(&mut db)?;
     if !db.unrecognized.is_empty() {
         log(tr!(
             "hero-db-unrecognized-left",

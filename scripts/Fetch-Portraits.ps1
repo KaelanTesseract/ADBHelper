@@ -21,4 +21,11 @@ foreach ($file in $files) {
     $count++
 }
 if ($count -lt 100) { throw "Only $count hero portraits were downloaded." }
+# Faction symbols for the Hero Box picture, from the same collection.
+$factions = Join-Path $Destination 'factions'
+New-Item -ItemType Directory -Path $factions -Force | Out-Null
+foreach ($faction in 'lightbearer', 'mauler', 'wilder', 'graveborn', 'celestial', 'hypogean', 'dimensional') {
+    $url = "https://raw.githubusercontent.com/arnecls/afjk-characters/main/site/assets/icons/factions/$faction.png"
+    Invoke-WebRequest -Uri $url -Headers $headers -OutFile (Join-Path $factions "$faction.png") -UseBasicParsing
+}
 Write-Host "$count hero portraits in $Destination"

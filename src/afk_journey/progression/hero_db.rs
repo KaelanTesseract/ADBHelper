@@ -422,6 +422,14 @@ impl HeroDatabase {
         self.unrecognized.push(entry);
     }
 
+    /// After a scan that walked every hero: leftovers of misread names from
+    /// older versions go. They carry neither a title nor a picture of the
+    /// profile, and the hero they came from was read again in that scan.
+    pub fn drop_old_leftovers(&mut self) {
+        self.unrecognized
+            .retain(|entry| !entry.epithet.is_empty() || entry.header.is_some());
+    }
+
     /// Records left from misread names in older versions become
     /// unrecognized heroes for the user to assign.
     pub fn move_strays(&mut self) {
@@ -732,6 +740,29 @@ mod tests {
         assert_eq!(waiting.name_read, "lige");
         assert_eq!(waiting.portrait.as_deref(), Some("lige.png"));
         assert_eq!(waiting.progress, progress("Paragon 4", 10, "2026-11-28"));
+    }
+
+    #[test]
+    fn a_complete_scan_clears_old_leftovers_only() {
+        let mut db = listed(&["Solise"]);
+        let stray = db.record("lige");
+        stray.owned = true;
+        db.move_strays();
+        db.add_unrecognized(Unrecognized {
+            name_read: "xyz".into(),
+            header: Some("unrecognized-xyz-header.png".into()),
+            ..Unrecognized::default()
+        });
+        db.add_unrecognized(Unrecognized {
+            epithet: "wanderingfox".into(),
+            ..Unrecognized::default()
+        });
+        db.drop_old_leftovers();
+        assert_eq!(db.unrecognized.len(), 2);
+        assert!(db
+            .unrecognized
+            .iter()
+            .all(|entry| entry.name_read != "lige"));
     }
 
     #[test]

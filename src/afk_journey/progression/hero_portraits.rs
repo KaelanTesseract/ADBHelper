@@ -18,6 +18,65 @@ const LISTING: &str =
 const RAW: &str =
     "https://raw.githubusercontent.com/arnecls/afjk-characters/main/site/assets/portraits/";
 
+/// The faction symbols, in the same collection (`site/assets/icons/factions`).
+const FACTION_RAW: &str =
+    "https://raw.githubusercontent.com/arnecls/afjk-characters/main/site/assets/icons/factions/";
+pub const FACTIONS: [&str; 7] = [
+    "Lightbearer",
+    "Mauler",
+    "Wilder",
+    "Graveborn",
+    "Celestial",
+    "Hypogean",
+    "Dimensional",
+];
+
+/// The stored symbol of a faction ("Wilder"): from the installer, else
+/// downloaded once.
+pub fn faction_icon(faction: &str) -> Option<PathBuf> {
+    let file = format!("{}.png", ascii_key(faction));
+    [
+        bundled_folder().map(|folder| folder.join("factions")),
+        web_folder().ok().map(|folder| folder.join("factions")),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|folder| folder.join(&file))
+    .find(|path| path.is_file())
+}
+
+/// Downloads the faction symbols the installer did not bring; returns how
+/// many were added. A failure is only logged.
+fn fetch_faction_icons(log: &mut impl FnMut(String)) -> usize {
+    let Ok(folder) = web_folder().map(|folder| folder.join("factions")) else {
+        return 0;
+    };
+    let mut added = 0;
+    for faction in FACTIONS {
+        if faction_icon(faction).is_some() {
+            continue;
+        }
+        let file = format!("{}.png", ascii_key(faction));
+        let saved = std::fs::create_dir_all(&folder)
+            .map_err(|error| error.to_string())
+            .and_then(|()| download(&format!("{FACTION_RAW}{file}")))
+            .and_then(|bytes| {
+                image::load_from_memory(&bytes)
+                    .map_err(|error| error.to_string())?
+                    .save(folder.join(&file))
+                    .map_err(|error| error.to_string())
+            });
+        match saved {
+            Ok(()) => added += 1,
+            Err(error) => {
+                log(tr!("hero-db-portraits-unavailable", error = error));
+                break;
+            }
+        }
+    }
+    added
+}
+
 /// Folder of the downloaded portraits, inside the portrait folder.
 pub fn web_folder() -> std::io::Result<PathBuf> {
     portrait_folder().map(|folder| folder.join("web"))
@@ -46,6 +105,18 @@ fn portrait_file_for(hero_name: &str, files: &[String]) -> Option<String> {
         if let Some(file) = files.iter().find(|file| stem(file) == *other) {
             return Some(file.clone());
         }
+    }
+    // The first part of a longer name ("natsu" for Natsu Dragneel); it wins
+    // over spellings with letters left out ("nara" also fits there).
+    let starts: Vec<&String> = files
+        .iter()
+        .filter(|file| {
+            let stem = stem(file);
+            stem.len() >= 4 && stem != key && key.starts_with(stem.as_str())
+        })
+        .collect();
+    if let [only] = starts.as_slice() {
+        return Some((*only).clone());
     }
     // A short form or a spelling with letters left out; a different hero
     // with a similar name ("temesia" for Tephesia) is never taken.
@@ -163,13 +234,14 @@ pub fn fetch_missing(
     log: &mut impl FnMut(String),
     cancelled: &AtomicBool,
 ) -> Result<usize, ActionError> {
+    let icons = fetch_faction_icons(log);
     let folder = web_folder().map_err(|error| error.to_string())?;
     let since_last = std::fs::metadata(folder.join(LISTED))
         .and_then(|meta| meta.modified())
         .ok()
         .and_then(|time| time.elapsed().ok());
     if !listing_due(since_last) {
-        return Ok(0);
+        return Ok(icons);
     }
     let listing = match download(LISTING).and_then(|bytes| {
         serde_json::from_slice::<Value>(&bytes).map_err(|error| error.to_string())
@@ -263,10 +335,18 @@ mod tests {
 
     #[test]
     fn portrait_files_with_short_names_find_their_hero() {
-        let files: Vec<String> = ["lucy", "natsu", "smokeymeerky", "twins", "lyca", "chippy"]
-            .iter()
-            .map(|stem| format!("{stem}.png"))
-            .collect();
+        let files: Vec<String> = [
+            "lucy",
+            "natsu",
+            "nara",
+            "smokeymeerky",
+            "twins",
+            "lyca",
+            "chippy",
+        ]
+        .iter()
+        .map(|stem| format!("{stem}.png"))
+        .collect();
         let find = |hero: &str| portrait_file_for(hero, &files);
         assert_eq!(find("Lucy Heartfilia").as_deref(), Some("lucy.png"));
         assert_eq!(find("Natsu Dragneel").as_deref(), Some("natsu.png"));
