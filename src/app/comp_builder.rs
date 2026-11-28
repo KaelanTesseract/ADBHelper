@@ -404,11 +404,21 @@ impl CompBuilder {
         }
     }
 
-    fn header(&mut self, ui: &mut egui::Ui) {
-        let any_units = self.comp.teams.iter().any(|team| !team.units.is_empty());
-        if !any_units {
+    /// Some team has units, so the Ascensions view can be chosen.
+    fn any_units(&self) -> bool {
+        self.comp.teams.iter().any(|team| !team.units.is_empty())
+    }
+
+    /// Back to Formations once no team has units any more.
+    fn keep_view_valid(&mut self) {
+        if !self.any_units() {
             self.view = View::Formations;
         }
+    }
+
+    fn header(&mut self, ui: &mut egui::Ui) {
+        self.keep_view_valid();
+        let any_units = self.any_units();
         ui.horizontal(|ui| {
             if ui
                 .add(egui::Button::selectable(
@@ -807,6 +817,8 @@ impl PlayerApp {
         builder.presets_window(ui.ctx());
         builder.customize_window(ui.ctx());
         builder.paint_drag(ui.ctx());
+        // Units can go in this frame (Clear all, a preset, the board).
+        builder.keep_view_valid();
         builder.save_if_changed();
     }
 }
@@ -814,6 +826,25 @@ impl PlayerApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_ascensions_view_ends_when_no_team_has_units() {
+        let mut builder = CompBuilder {
+            view: View::Ascensions,
+            ..CompBuilder::default()
+        };
+        let tile = (0..=u8::MAX)
+            .find(|tile| builder.comp.teams[3].board.side(*tile).is_some())
+            .unwrap();
+        builder.comp.teams[3]
+            .place(tile, UnitId::Hero("thoran".into()))
+            .unwrap();
+        builder.keep_view_valid();
+        assert!(builder.view == View::Ascensions);
+        builder.comp.teams[3].units.clear();
+        builder.keep_view_valid();
+        assert!(builder.view == View::Formations);
+    }
 
     #[test]
     fn search_finds_name_faction_and_class() {
