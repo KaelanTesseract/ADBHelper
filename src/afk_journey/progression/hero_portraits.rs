@@ -19,13 +19,13 @@ pub const FACTIONS: [&str; 7] = [
 ];
 
 /// The stored symbol of a faction ("Wilder").
-pub fn faction_icon(faction: &str) -> Option<PathBuf> {
-    crate::assets::find(&format!("factions/{}.png", ascii_key(faction)))
+pub fn faction_icon(faction: &str) -> Option<image::RgbaImage> {
+    crate::assets::open_found(&format!("factions/{}.png", ascii_key(faction)))
 }
 
 /// The stored symbol of a class ("Mage").
-pub fn class_icon(class: &str) -> Option<PathBuf> {
-    crate::assets::find(&format!("classes/{}.png", ascii_key(class)))
+pub fn class_icon(class: &str) -> Option<image::RgbaImage> {
+    crate::assets::open_found(&format!("classes/{}.png", ascii_key(class)))
 }
 
 /// Portrait files whose names are not the hero's name in the collection.
@@ -84,6 +84,13 @@ fn portrait_file_for(hero_name: &str, files: &[String]) -> Option<String> {
 pub fn web_portrait(hero_name: &str) -> Option<PathBuf> {
     let file = portrait_file_for(hero_name, &crate::assets::list("portraits"))?;
     crate::assets::find(&format!("portraits/{file}"))
+}
+
+/// The stored portrait of a hero as a picture; `None` when no stored copy
+/// opens.
+pub fn web_portrait_image(hero_name: &str) -> Option<image::RgbaImage> {
+    let file = portrait_file_for(hero_name, &crate::assets::list("portraits"))?;
+    crate::assets::open_found(&format!("portraits/{file}"))
 }
 
 #[cfg(test)]

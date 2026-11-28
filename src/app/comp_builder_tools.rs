@@ -52,10 +52,6 @@ pub(super) fn picture_file(name: &str) -> std::io::Result<PathBuf> {
     Ok(crate::settings::file("comps")?.join(format!("{name}.png")))
 }
 
-fn open_picture(file: Option<PathBuf>) -> Option<image::RgbaImage> {
-    Some(image::open(file?).ok()?.to_rgba8())
-}
-
 /// Name and portrait of a unit for the shared picture, from the same files
 /// as the textures of the tab.
 fn unit_picture(heroes: &BTreeMap<String, HeroRecord>, unit: &UnitId) -> UnitPicture {
@@ -75,13 +71,13 @@ fn unit_picture(heroes: &BTreeMap<String, HeroRecord>, unit: &UnitId) -> UnitPic
                 .iter()
                 .find(|special| &special.key == key)
                 .map_or_else(|| key.clone(), |special| special.name.clone()),
-            portrait: open_picture(crate::assets::find(&format!("comp/units/{key}.png"))),
+            portrait: crate::assets::open_found(&format!("comp/units/{key}.png")),
         },
     }
 }
 
 pub(super) fn artifact_picture(key: &str) -> Option<image::RgbaImage> {
-    open_picture(crate::assets::find(&format!("comp/artifacts/{key}.png")))
+    crate::assets::open_found(&format!("comp/artifacts/{key}.png"))
 }
 
 /// The picture of one team, as the "Copy" and "Save" buttons make it.

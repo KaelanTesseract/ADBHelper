@@ -359,6 +359,7 @@ impl PlayerApp {
         app.refresh_devices();
         // A copy without pictures (a single EXE) loads those of its release once.
         if crate::assets::find("assets.json").is_none() {
+            app.hero_box.startup_download = true;
             let sender = app.sender.clone();
             let context = context.egui_ctx.clone();
             thread::spawn(move || {
@@ -543,7 +544,9 @@ impl PlayerApp {
                 Event::InstallerReady(result) => self.installer_ready(result),
                 Event::PicturesLoaded(message) => {
                     self.log(message);
+                    self.hero_box.startup_download = false;
                     self.hero_box.reload();
+                    self.comp_builder.reload_pictures();
                 }
                 Event::Busy(busy) => {
                     self.busy = busy;

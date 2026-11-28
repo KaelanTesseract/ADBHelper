@@ -33,6 +33,8 @@ foreach ($group in 'artifacts', 'units') {
 }
 
 # Every file must be a real image (PNG or WebP), never an HTML error page.
+# The bytes stay as downloaded: many portraits are WebP although they are
+# named .png, and the app opens pictures by their content (assets::open_image).
 $root = (Resolve-Path -LiteralPath $Destination).Path
 $files = [ordered]@{}
 foreach ($file in Get-ChildItem -LiteralPath $root -Recurse -File | Sort-Object FullName) {

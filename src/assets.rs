@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Release file with all pictures.
@@ -21,6 +22,14 @@ pub const BUNDLE_NAME: &str = "ADBHelper-Assets.tar";
 /// Version and SHA-256 of every picture, inside the package.
 const MANIFEST: &str = "assets.json";
 const FOLDER: &str = "assets";
+
+/// Held for a whole verified unpack: the start-up download and the Hero Box
+/// button must not stage and swap the picture folder at the same time.
+static UNPACK: Mutex<()> = Mutex::new(());
+
+/// The picture folders (`exe`, `data`) in lookup order, read once from their
+/// `assets.json`; cleared after a successful unpack.
+static FOLDER_ORDER: Mutex<Option<Vec<PathBuf>>> = Mutex::new(None);
 
 #[derive(Deserialize)]
 struct Manifest {
@@ -34,13 +43,52 @@ struct Manifest {
 /// folder on a tie), then the other, then the `portraits` folder of older
 /// installers, then the old download folder `heroes\portraits\web`.
 pub fn find(relative: &str) -> Option<PathBuf> {
-    find_in(relative, exe_dir().as_deref(), data_dir().as_deref())
+    let (exe, data) = (exe_dir(), data_dir());
+    candidates_with(relative, &cached_order(), exe.as_deref(), data.as_deref())
+        .into_iter()
+        .find(|path| path.is_file())
 }
 
 /// Names of the files in the folder `relative` ("portraits") of every
 /// picture folder, in lookup order, each name once.
 pub fn list(relative: &str) -> Vec<String> {
-    list_in(relative, exe_dir().as_deref(), data_dir().as_deref())
+    let (exe, data) = (exe_dir(), data_dir());
+    names_in(candidates_with(
+        relative,
+        &cached_order(),
+        exe.as_deref(),
+        data.as_deref(),
+    ))
+}
+
+/// The first stored copy of `relative` that opens as a picture, in lookup
+/// order: a broken file falls through to the next folder.
+pub fn open_found(relative: &str) -> Option<image::RgbaImage> {
+    let (exe, data) = (exe_dir(), data_dir());
+    candidates_with(relative, &cached_order(), exe.as_deref(), data.as_deref())
+        .into_iter()
+        .filter(|path| path.is_file())
+        .find_map(|path| open_image(&path).ok())
+        .map(|image| image.to_rgba8())
+}
+
+/// Opens a picture file by its content, not its extension: the release
+/// portraits are WebP even where they are named `.png`.
+pub fn open_image(path: &Path) -> Result<image::DynamicImage, String> {
+    image::ImageReader::open(path)
+        .map_err(|e| e.to_string())?
+        .with_guessed_format()
+        .map_err(|e| e.to_string())?
+        .decode()
+        .map_err(|e| e.to_string())
+}
+
+/// The picture folders in lookup order, computed once per unpack.
+fn cached_order() -> Vec<PathBuf> {
+    let mut order = FOLDER_ORDER.lock().unwrap_or_else(|e| e.into_inner());
+    order
+        .get_or_insert_with(|| folder_order(exe_dir().as_deref(), data_dir().as_deref()))
+        .clone()
 }
 
 /// The newest picture version installed (from `assets.json`).
@@ -58,14 +106,16 @@ pub fn unpack_verified(
     version: &str,
 ) -> Result<usize, String> {
     let folder = crate::settings::file(FOLDER).map_err(|e| e.to_string())?;
-    unpack_verified_into(
+    let count = unpack_verified_into(
         &folder,
         tar,
         sha256,
         signature,
         version,
         crate::updater::PUBLIC_KEY,
-    )
+    )?;
+    *FOLDER_ORDER.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    Ok(count)
 }
 
 fn exe_dir() -> Option<PathBuf> {
@@ -95,8 +145,40 @@ fn joined(base: PathBuf, parts: &[&str]) -> PathBuf {
     parts.iter().fold(base, |path, part| path.join(part))
 }
 
+/// The picture folders next to the EXE and in APPDATA, the newer first: an
+/// in-app update refreshes only APPDATA, a new installer only the EXE folder.
+fn folder_order(exe_dir: Option<&Path>, data_dir: Option<&Path>) -> Vec<PathBuf> {
+    let mut folders: Vec<PathBuf> = [exe_dir, data_dir]
+        .into_iter()
+        .flatten()
+        .map(Path::to_path_buf)
+        .collect();
+    if let [exe, data] = folders.as_slice() {
+        if folder_version(data) > folder_version(exe) {
+            folders.reverse();
+        }
+    }
+    folders
+}
+
 /// Every place `relative` can be, in lookup order.
+#[cfg(test)]
 fn candidates(relative: &str, exe_dir: Option<&Path>, data_dir: Option<&Path>) -> Vec<PathBuf> {
+    candidates_with(
+        relative,
+        &folder_order(exe_dir, data_dir),
+        exe_dir,
+        data_dir,
+    )
+}
+
+/// Every place `relative` can be, with the picture `folders` already ordered.
+fn candidates_with(
+    relative: &str,
+    folders: &[PathBuf],
+    exe_dir: Option<&Path>,
+    data_dir: Option<&Path>,
+) -> Vec<PathBuf> {
     let Some(parts) = safe_parts(relative) else {
         return Vec::new();
     };
@@ -109,16 +191,8 @@ fn candidates(relative: &str, exe_dir: Option<&Path>, data_dir: Option<&Path>) -
         ["factions", file] => Some(vec!["factions", *file]),
         _ => None,
     };
-    // The newer of the two picture folders comes first: an in-app update
-    // refreshes only APPDATA, a new installer only the folder next to the EXE.
-    let mut folders: Vec<&Path> = [exe_dir, data_dir].into_iter().flatten().collect();
-    if let [exe, data] = folders.as_slice() {
-        if folder_version(data) > folder_version(exe) {
-            folders.reverse();
-        }
-    }
     let mut paths: Vec<PathBuf> = folders
-        .into_iter()
+        .iter()
         .map(|dir| joined(dir.join(FOLDER), &parts))
         .collect();
     if let Some(legacy) = &legacy {
@@ -141,16 +215,23 @@ fn folder_version(dir: &Path) -> Option<semver::Version> {
     semver::Version::parse(manifest.version.trim_start_matches('v')).ok()
 }
 
+#[cfg(test)]
 fn find_in(relative: &str, exe_dir: Option<&Path>, data_dir: Option<&Path>) -> Option<PathBuf> {
     candidates(relative, exe_dir, data_dir)
         .into_iter()
         .find(|path| path.is_file())
 }
 
+#[cfg(test)]
 fn list_in(relative: &str, exe_dir: Option<&Path>, data_dir: Option<&Path>) -> Vec<String> {
+    names_in(candidates(relative, exe_dir, data_dir))
+}
+
+/// The file names in `folders`, in order, each name once.
+fn names_in(folders: Vec<PathBuf>) -> Vec<String> {
     let mut seen = BTreeSet::new();
     let mut names = Vec::new();
-    for folder in candidates(relative, exe_dir, data_dir) {
+    for folder in folders {
         let Ok(entries) = fs::read_dir(&folder) else {
             continue;
         };
@@ -185,6 +266,7 @@ fn unpack_verified_into(
     version: &str,
     public_key: &str,
 ) -> Result<usize, String> {
+    let _unpacking = UNPACK.lock().unwrap_or_else(|e| e.into_inner());
     if crate::updater::sha256_file(tar)? != sha256.to_ascii_lowercase() {
         return Err(tr!("assets-package-checksum").into());
     }
@@ -203,6 +285,7 @@ fn unpack_verified_into(
         .duration_since(UNIX_EPOCH)
         .map_err(|e| e.to_string())?
         .as_nanos();
+    sweep_leftovers(&parent, name);
     let staging = parent.join(format!("{name}.new-{}-{nonce}", std::process::id()));
     fs::create_dir(&staging).map_err(|e| e.to_string())?;
     let result = unpack_checked(tar, &staging, version).and_then(|count| {
@@ -213,6 +296,23 @@ fn unpack_verified_into(
         let _ = fs::remove_dir_all(&staging);
     }
     result
+}
+
+/// Removes the `<name>.new-*` and `<name>.old-*` folders an interrupted
+/// unpack left in `parent`.
+fn sweep_leftovers(parent: &Path, name: &str) {
+    let Ok(entries) = fs::read_dir(parent) else {
+        return;
+    };
+    let (new, old) = (format!("{name}.new-"), format!("{name}.old-"));
+    for entry in entries.flatten() {
+        let Ok(file) = entry.file_name().into_string() else {
+            continue;
+        };
+        if file.starts_with(&new) || file.starts_with(&old) {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
 }
 
 /// Puts `new` in place of `folder`; the old folder comes back if that fails.
@@ -311,9 +411,13 @@ mod tests {
     struct TempDir(PathBuf);
     impl TempDir {
         fn new() -> Self {
+            // Tests run in parallel; the counter keeps their folders apart
+            // where the clock alone could repeat.
+            static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
             let path = std::env::temp_dir().join(format!(
-                "adbhelper-assets-test-{}-{}",
+                "adbhelper-assets-test-{}-{}-{}",
                 std::process::id(),
+                NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
                 SystemTime::now()
                     .duration_since(UNIX_EPOCH)
                     .unwrap()
@@ -415,6 +519,44 @@ mod tests {
             ("./portraits/aliceth.png", ALICETH),
             ("./factions/wilder.png", WILDER),
         ])
+    }
+
+    #[test]
+    fn a_new_unpack_removes_the_leftovers_of_an_interrupted_one() {
+        let dir = TempDir::new();
+        let folder = dir.0.join("assets");
+        dir.write("assets.new-1-2/portraits/half.png", b"half");
+        dir.write("assets.old-1-2/portraits/old.png", b"old");
+        dir.write("assets.newer/keep.txt", b"keep");
+        let (tar, sha, signature, key) = signed_tar(&dir, &good_package(), "0.7.0");
+        assert_eq!(
+            unpack_verified_into(&folder, &tar, &sha, &signature, "0.7.0", &key),
+            Ok(2)
+        );
+        assert_eq!(
+            dir.names(),
+            ["assets", "assets.newer", "download"]
+                .map(String::from)
+                .into()
+        );
+    }
+
+    #[test]
+    fn a_webp_picture_named_png_opens() {
+        let dir = TempDir::new();
+        let mut bytes = Vec::new();
+        image::DynamicImage::new_rgba8(3, 2)
+            .write_to(
+                &mut std::io::Cursor::new(&mut bytes),
+                image::ImageFormat::WebP,
+            )
+            .unwrap();
+        assert_eq!(&bytes[8..12], b"WEBP");
+        let file = dir.write("portraits/aliceth.png", &bytes);
+        let image = open_image(&file).unwrap();
+        assert_eq!((image.width(), image.height()), (3, 2));
+        let broken = dir.write("portraits/broken.png", b"not a picture");
+        assert!(open_image(&broken).is_err());
     }
 
     #[test]
@@ -662,5 +804,21 @@ mod tests {
         let count = unpack_checked(&tar, &destination, &list.version).unwrap();
         println!("{count} pictures");
         assert!(count > 100);
+        // Every picture must open in the app, whatever its extension says.
+        let mut folders = vec![destination];
+        let mut decoded = 0;
+        while let Some(folder) = folders.pop() {
+            for entry in fs::read_dir(folder).unwrap().map(Result::unwrap) {
+                let path = entry.path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else if path.file_name().is_some_and(|name| name != MANIFEST) {
+                    open_image(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                    decoded += 1;
+                }
+            }
+        }
+        println!("{decoded} pictures decoded");
+        assert_eq!(decoded, count);
     }
 }

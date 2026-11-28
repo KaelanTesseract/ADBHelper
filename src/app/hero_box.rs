@@ -28,6 +28,8 @@ pub(super) struct HeroBox {
     filter: HeroFilter,
     /// Result of a portrait download running in the background.
     download: Option<std::sync::Arc<std::sync::Mutex<Option<String>>>>,
+    /// The start-up download of the release pictures is still running.
+    pub(super) startup_download: bool,
     /// The player's name at the top of the picture; kept in settings.json.
     pub(super) player_name: String,
     /// Heroes a scan could not name for certain, waiting for the user.
@@ -162,18 +164,19 @@ fn faction_icons() -> std::collections::BTreeMap<String, image::RgbaImage> {
     hero_portraits::FACTIONS
         .iter()
         .filter_map(|faction| {
-            let file = hero_portraits::faction_icon(faction)?;
-            let icon = image::open(file).ok()?.to_rgba8();
+            let icon = hero_portraits::faction_icon(faction)?;
             Some(((*faction).to_owned(), icon))
         })
         .collect()
 }
 
-/// The downloaded portrait, else the hall card or profile cut from the scan.
+/// The stored portrait, else the hall card or profile cut from the scan; a
+/// file that does not open falls through to the next one.
 pub(super) fn portrait_image(hero: &HeroRecord) -> Option<image::RgbaImage> {
-    let file = hero_portraits::web_portrait(&hero.name)
-        .or_else(|| Some(portrait_folder().ok()?.join(hero.portrait.as_ref()?)))?;
-    image::open(file).ok().map(|image| image.to_rgba8())
+    hero_portraits::web_portrait_image(&hero.name).or_else(|| {
+        let file = portrait_folder().ok()?.join(hero.portrait.as_ref()?);
+        Some(crate::assets::open_image(&file).ok()?.to_rgba8())
+    })
 }
 
 impl PlayerApp {
@@ -198,7 +201,7 @@ impl PlayerApp {
                 let Some(image) = file
                     .as_ref()
                     .zip(folder.as_ref())
-                    .and_then(|(file, folder)| image::open(folder.join(file)).ok())
+                    .and_then(|(file, folder)| crate::assets::open_image(&folder.join(file)).ok())
                     .map(|image| image.to_rgba8())
                 else {
                     continue;
@@ -450,6 +453,7 @@ impl PlayerApp {
             self.hero_box.download = None;
             self.hero_box.message = Some(message);
             self.hero_box.reload();
+            self.comp_builder.reload_pictures();
         }
         if !self.hero_box.loaded {
             self.load_hero_box(ui.ctx());
@@ -478,7 +482,8 @@ impl PlayerApp {
                 {
                     self.make_hero_picture();
                 }
-                let downloading = self.hero_box.download.is_some();
+                let downloading =
+                    self.hero_box.download.is_some() || self.hero_box.startup_download;
                 if ui
                     .add_enabled(
                         !downloading,

@@ -208,13 +208,15 @@ pub(super) fn texture(
     )
 }
 
-fn open_picture(file: Option<std::path::PathBuf>) -> Option<image::RgbaImage> {
-    Some(image::open(file?).ok()?.to_rgba8())
-}
-
 impl CompBuilder {
     /// Reads the hero list again the next time the tab is shown.
     pub(super) fn reload_units(&mut self) {
+        self.units_loaded = false;
+    }
+
+    /// Reads units and pictures again after new pictures were unpacked.
+    pub(super) fn reload_pictures(&mut self) {
+        self.textures.clear();
         self.units_loaded = false;
     }
 
@@ -270,8 +272,8 @@ impl CompBuilder {
             if self.textures.contains_key(&key) {
                 continue;
             }
-            let file = crate::assets::find(&format!("comp/units/{}.png", unit.key));
-            if let Some(image) = open_picture(file) {
+            let file = format!("comp/units/{}.png", unit.key);
+            if let Some(image) = crate::assets::open_found(&file) {
                 self.textures
                     .insert(key.clone(), texture(context, &key, image));
             }
@@ -295,11 +297,11 @@ impl CompBuilder {
                     .into_iter()
                     .map(|class| (format!("class:{class}"), hero_portraits::class_icon(class))),
             );
-        for (key, file) in icons {
+        for (key, icon) in icons {
             if self.textures.contains_key(&key) {
                 continue;
             }
-            if let Some(image) = open_picture(file) {
+            if let Some(image) = icon {
                 self.textures
                     .insert(key.clone(), texture(context, &key, image));
             }
