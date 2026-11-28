@@ -121,6 +121,8 @@ pub(super) struct CompBuilder {
     confirm_remove_team: Option<usize>,
     /// Folder of the last saved picture, for "Open folder".
     pub(super) saved_folder: Option<std::path::PathBuf>,
+    /// The bosses of the picture package; read once, `None` until then.
+    pub(super) bosses: Option<Vec<crate::comp::bosses::Boss>>,
 }
 
 /// Whether a unit fits the search text: name, faction or class contain it,
@@ -232,6 +234,7 @@ impl CompBuilder {
     pub(super) fn reload_pictures(&mut self) {
         self.textures.clear();
         self.units_loaded = false;
+        self.bosses = None;
     }
 
     fn ensure_loaded(&mut self, context: &egui::Context) {

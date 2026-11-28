@@ -105,6 +105,24 @@ pub fn faction_backdrop(faction: Option<&str>) -> Option<Rgba<u8>> {
 /// Looks up the symbol of a faction.
 pub type FactionIcon<'a> = dyn Fn(&str) -> Option<RgbaImage> + 'a;
 
+/// What the share picture needs of a boss.
+pub struct BossPicture {
+    pub name: String,
+    /// The wide cut-out picture, drawn faintly over the board.
+    pub banner: Option<RgbaImage>,
+    /// The portrait head, drawn round in the header.
+    pub head: Option<RgbaImage>,
+}
+
+impl BossPicture {
+    fn has_art(&self) -> bool {
+        self.banner.is_some() || self.head.is_some()
+    }
+}
+
+/// Looks up a boss by its key.
+pub type BossLookup<'a> = dyn Fn(&str) -> Option<BossPicture> + 'a;
+
 /// Where the pictures come from; the caller loads them.
 pub struct Pictures<'a> {
     pub unit: &'a dyn Fn(&UnitId) -> UnitPicture,
@@ -116,6 +134,8 @@ pub struct Pictures<'a> {
     /// Display name of a map from its key, for the footer of the team
     /// picture; without it the footer names no map.
     pub map_name: Option<&'a dyn Fn(&str) -> String>,
+    /// The boss of a team from its key; without it no boss is drawn.
+    pub boss: Option<&'a BossLookup<'a>>,
 }
 
 /// The ADBHelper logo, scaled down to what the pictures need.
@@ -783,6 +803,8 @@ struct Strip {
 }
 
 const STRIP_ICON: u32 = 26;
+/// Space between the faction strip and the boss badge.
+const BOSS_GAP: f32 = 20.0;
 const STRIP_GAP: f32 = 16.0;
 
 impl Strip {
@@ -851,6 +873,158 @@ fn faction_counts(factions: &[&str]) -> Vec<(String, usize)> {
     }
     counts.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
     counts
+}
+
+/// The boss of a team, if it has one and the lookup knows it.
+fn boss_of(team: &Team, pictures: &Pictures) -> Option<BossPicture> {
+    let key = team.boss.as_deref()?;
+    (pictures.boss?)(key)
+}
+
+/// How opaque the boss banner is at its middle.
+const BANNER_OPACITY: f32 = 0.45;
+/// Share of the banner's width (each side) and height (top and bottom)
+/// over which it fades out.
+const BANNER_FADE_X: f32 = 0.2;
+const BANNER_FADE_Y: f32 = 0.28;
+/// Radius of the round boss head in the header.
+const BOSS_HEAD: f32 = 23.0;
+const BOSS_NAME_SIZE: f32 = 15.0;
+const BOSS_NAME_ROOM: f32 = 220.0;
+
+fn smoothstep(edge: f32, x: f32) -> f32 {
+    let t = (x / edge).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// The boss banner, faint and fading out at its edges, from `left` to
+/// `right` and centred on `middle_y`. Pixels on and around the occupied
+/// hexes (`occupied` centres with `apothem`) are left out, so it never
+/// covers a unit.
+fn draw_banner(
+    image: &mut RgbaImage,
+    banner: &RgbaImage,
+    (left, right): (f32, f32),
+    middle_y: f32,
+    occupied: &[(f32, f32)],
+    apothem: f32,
+) {
+    let width = (right - left).max(1.0);
+    let height = width * banner.height() as f32 / banner.width().max(1) as f32;
+    let (w, h) = (
+        width.round().max(1.0) as u32,
+        height.round().max(1.0) as u32,
+    );
+    let scaled = imageops::resize(banner, w, h, imageops::FilterType::CatmullRom);
+    let top = middle_y - height / 2.0;
+    for (bx, by, pixel) in scaled.enumerate_pixels() {
+        let (fx, fy) = (left + bx as f32, top + by as f32);
+        if fx < 0.0 || fy < 0.0 || pixel.0[3] == 0 {
+            continue;
+        }
+        let (x, y) = (fx as u32, fy as u32);
+        if x >= image.width() || y >= image.height() {
+            continue;
+        }
+        let (u, v) = ((bx as f32 + 0.5) / w as f32, (by as f32 + 0.5) / h as f32);
+        let fade = smoothstep(BANNER_FADE_X, u)
+            * smoothstep(BANNER_FADE_X, 1.0 - u)
+            * smoothstep(BANNER_FADE_Y, v)
+            * smoothstep(BANNER_FADE_Y, 1.0 - v);
+        let free = occupied
+            .iter()
+            .map(|&center| 1.0 - hex_coverage(x, y, center, apothem + 6.0))
+            .fold(1.0, f32::min);
+        let strength = BANNER_OPACITY * fade * free;
+        if strength > 0.0 {
+            blend(image, x, y, *pixel, strength);
+        }
+    }
+}
+
+/// Width of the boss badge in the header (name pill and round head).
+fn boss_badge_width(name: &str) -> f32 {
+    let name = short_name(name, BOSS_NAME_ROOM, BOSS_NAME_SIZE);
+    13.0 + text_width(&name, BOSS_NAME_SIZE) + 12.0 + 2.0 * BOSS_HEAD
+}
+
+/// The boss at the right of the header: its name in a pill, the head (or a
+/// crop of the banner) round on its right end. `right` is the badge's right
+/// edge, `middle` its vertical centre.
+fn draw_boss_badge(image: &mut RgbaImage, boss: &BossPicture, right: f32, middle: f32) {
+    let name = short_name(&boss.name, BOSS_NAME_ROOM, BOSS_NAME_SIZE);
+    let center = (right - BOSS_HEAD, middle);
+    let pill_height = 28.0;
+    let pill_left = right - boss_badge_width(&boss.name);
+    let pill_width = right - BOSS_HEAD - pill_left;
+    rounded_rect(
+        image,
+        (
+            pill_left as u32,
+            (middle - pill_height / 2.0) as u32,
+            pill_width as u32,
+            pill_height as u32,
+        ),
+        pill_height / 2.0,
+        Rgba([150, 44, 48, 120]),
+    );
+    draw_text(
+        image,
+        pill_left + 13.0,
+        middle + 5.5,
+        BOSS_NAME_SIZE,
+        &name,
+        LIGHT,
+    );
+    disc(
+        image,
+        (center.0, center.1 + 3.0),
+        BOSS_HEAD + 3.0,
+        Rgba([0, 0, 0, 120]),
+    );
+    disc(image, center, BOSS_HEAD + 2.5, ENEMY_OUTLINE);
+    disc(image, center, BOSS_HEAD, Rgba([36, 18, 22, 255]));
+    let face = match (&boss.head, &boss.banner) {
+        (Some(head), _) => Some((head, false)),
+        (None, Some(banner)) => Some((banner, true)),
+        (None, None) => None,
+    };
+    if let Some((picture, from_middle)) = face {
+        round_picture(image, picture, center, BOSS_HEAD, from_middle);
+    }
+}
+
+/// `picture` cropped to a circle of `radius` at `center`: a square from its
+/// middle (`from_middle`) or from its upper part (portraits).
+fn round_picture(
+    image: &mut RgbaImage,
+    picture: &RgbaImage,
+    center: (f32, f32),
+    radius: f32,
+    from_middle: bool,
+) {
+    let side = picture.width().min(picture.height());
+    if side == 0 {
+        return;
+    }
+    let x = (picture.width() - side) / 2;
+    let y = if from_middle {
+        (picture.height() - side) / 2
+    } else {
+        (picture.height() - side) / 4
+    };
+    let crop = imageops::crop_imm(picture, x, y, side, side).to_image();
+    let edge = (radius * 2.0).round().max(1.0) as u32;
+    let scaled = imageops::resize(&crop, edge, edge, imageops::FilterType::CatmullRom);
+    let (left, top) = (center.0 - radius, center.1 - radius);
+    for (px, py, pixel) in scaled.enumerate_pixels() {
+        let (fx, fy) = (left + px as f32 + 0.5, top + py as f32 + 0.5);
+        let distance = ((fx - center.0).powi(2) + (fy - center.1).powi(2)).sqrt();
+        let coverage = (radius - distance + 0.5).clamp(0.0, 1.0);
+        if coverage > 0.0 && fx >= 0.0 && fy >= 0.0 {
+            blend(image, fx as u32, fy as u32, *pixel, coverage);
+        }
+    }
 }
 
 fn draw_card_title(image: &mut RgbaImage, title: &str, tint: Rgba<u8>) {
@@ -956,10 +1130,12 @@ fn draw_comment(image: &mut RgbaImage, lines: &[String], tint: Rgba<u8>) {
     }
 }
 
-/// The map on the left, the logo and "ADBHelper" on the right.
+/// The map on the left (then the credit for the boss art, if any), the
+/// logo and "ADBHelper" on the right.
 fn draw_footer(
     image: &mut RgbaImage,
     map: Option<&str>,
+    credit: Option<&str>,
     tint: Rgba<u8>,
     logo: Option<&RgbaImage>,
     hide_logo: bool,
@@ -970,9 +1146,15 @@ fn draw_footer(
         blend(image, x, top as u32, WHITE, 0.07);
     }
     let middle = top + FOOTER / 2.0 + 1.0;
+    let mut left = CARD_MARGIN;
     if let Some(map) = map.filter(|map| !map.is_empty()) {
         hex_fill(image, (CARD_MARGIN + 8.0, middle), 7.0, tint);
         draw_text(image, CARD_MARGIN + 24.0, middle + 5.5, 16.0, map, MUTED);
+        left += 24.0 + text_width(map, 16.0) + 18.0;
+    }
+    if let Some(credit) = credit {
+        let color = with_alpha(MUTED, 0.75);
+        draw_text(image, left, middle + 4.5, 12.0, credit, color);
     }
     if hide_logo {
         return;
@@ -1051,9 +1233,14 @@ fn render_team(
             .collect(),
         heroes: tr!("comp-picture-heroes", count = heroes),
     });
+    let boss = boss_of(team, pictures);
+    let badge = boss
+        .as_ref()
+        .map_or(0.0, |boss| boss_badge_width(&boss.name) + BOSS_GAP);
     let title_width = text_width(title, CARD_TITLE_SIZE);
-    if let Some(strip) = &strip {
-        let needed = 2.0 * CARD_MARGIN + title_width + 32.0 + strip.width();
+    let strip_width = strip.as_ref().map_or(0.0, Strip::width);
+    if strip.is_some() || boss.is_some() {
+        let needed = 2.0 * CARD_MARGIN + title_width + 32.0 + strip_width + badge;
         widen(&mut scene, needed.ceil() as u32);
     }
     let comment = make_room_for_comment(&mut scene, &team.comment);
@@ -1080,6 +1267,11 @@ fn render_team(
         .filter(|i| matches!(i.kind, Kind::Tile { tile, .. } if tile.kind == TileKind::Enemy))
         .map(|i| i.center)
         .collect();
+    let enemy_area = (!enemy.is_empty()).then(|| {
+        let top = enemy.iter().map(|c| c.1).fold(f32::INFINITY, f32::min);
+        let bottom = enemy.iter().map(|c| c.1).fold(f32::NEG_INFINITY, f32::max);
+        (top, bottom)
+    });
     let enemy_focus = (!enemy.is_empty()).then(|| {
         let n = enemy.len() as f32;
         (
@@ -1095,12 +1287,12 @@ fn render_team(
         enemy_focus,
     );
     draw_card_title(&mut image, title, tint);
+    let header_right = scene.width as f32 - CARD_MARGIN;
+    if let Some(boss) = &boss {
+        draw_boss_badge(&mut image, boss, header_right, CARD_MARGIN + 17.0);
+    }
     if let Some(strip) = &strip {
-        strip.draw(
-            &mut image,
-            scene.width as f32 - CARD_MARGIN,
-            CARD_MARGIN + 17.0,
-        );
+        strip.draw(&mut image, header_right - badge, CARD_MARGIN + 17.0);
     }
     draw_comment(&mut image, &comment, tint);
 
@@ -1174,6 +1366,49 @@ fn render_team(
             }
         }
     }
+    if let Some(banner) = boss.as_ref().and_then(|boss| boss.banner.as_ref()) {
+        let occupied: Vec<(f32, f32)> = scene
+            .items
+            .iter()
+            .filter(|item| matches!(&item.kind, Kind::Tile { id, .. } if units.contains_key(id)))
+            .map(|item| item.center)
+            .collect();
+        // As wide as the card; the edges fade out anyway.
+        let (left, right) = (0.0, image.width() as f32);
+        let middle = match enemy_area {
+            // Over the enemy side.
+            Some((top, bottom)) => (top + bottom) / 2.0,
+            // Over the upper part of the board.
+            None => {
+                let height = (right - left) * banner.height() as f32 / banner.width().max(1) as f32;
+                board.1 - HEX + height * 0.42
+            }
+        };
+        draw_banner(
+            &mut image,
+            banner,
+            (left, right),
+            middle,
+            &occupied,
+            apothem,
+        );
+        // The frames of the empty tiles again on top: the boss stands in
+        // the field instead of covering it.
+        for item in &scene.items {
+            let Kind::Tile { id, tile } = &item.kind else {
+                continue;
+            };
+            let (fill, outline) = tile_style(*tile, style);
+            if fill.is_some() && !units.contains_key(id) {
+                let ring = if tile.kind == TileKind::Player {
+                    with_alpha(outline, 0.7)
+                } else {
+                    outline
+                };
+                hex_ring_shaded(&mut image, item.center, apothem, RING, ring);
+            }
+        }
+    }
     // Labels and markers last, so no later hex can cut into them.
     for item in &scene.items {
         let center = item.center;
@@ -1210,9 +1445,14 @@ fn render_team(
     draw_artifacts(&mut image, &scene, pictures, tint);
     if footer {
         let map = pictures.map_name.map(|name| name(&team.map));
+        let credit = boss
+            .as_ref()
+            .filter(|boss| boss.has_art())
+            .map(|_| tr!("comp-picture-boss-credit"));
         draw_footer(
             &mut image,
             map.as_deref(),
+            credit,
             tint,
             pictures.logo.as_ref(),
             options.hide_logo,
@@ -1307,7 +1547,10 @@ pub fn all_teams_picture(comp: &Comp, pictures: &Pictures) -> Option<RgbaImage> 
     }
     let columns = cells.len().min(TEAMS_PER_ROW) as u32;
     let rows = cells.len().div_ceil(TEAMS_PER_ROW) as u32;
-    let footer = if comp.options.hide_logo {
+    let boss_art = teams
+        .iter()
+        .any(|(_, team)| boss_of(team, pictures).is_some_and(|boss| boss.has_art()));
+    let footer = if comp.options.hide_logo && !boss_art {
         0
     } else {
         FOOTER as u32
@@ -1329,13 +1572,15 @@ pub fn all_teams_picture(comp: &Comp, pictures: &Pictures) -> Option<RgbaImage> 
             }
         }
     }
-    if !comp.options.hide_logo {
+    if footer > 0 {
+        let credit = boss_art.then(|| tr!("comp-picture-boss-credit"));
         draw_footer(
             &mut image,
             None,
+            credit,
             FALLBACK_TINT,
             pictures.logo.as_ref(),
-            false,
+            comp.options.hide_logo,
         );
     }
     Some(image)
@@ -1458,6 +1703,7 @@ mod tests {
             logo: None,
             faction_icon: None,
             map_name: None,
+            boss: None,
         }
     }
 
@@ -1735,6 +1981,111 @@ mod tests {
         assert_ne!(normal.as_raw(), turned.as_raw());
     }
 
+    fn test_boss(key: &str) -> Option<BossPicture> {
+        (key == "novik").then(|| BossPicture {
+            name: "Novik".into(),
+            banner: Some(RgbaImage::from_pixel(728, 228, Rgba([40, 255, 40, 255]))),
+            head: Some(RgbaImage::from_pixel(44, 60, Rgba([40, 40, 255, 255]))),
+        })
+    }
+
+    fn greenish(pixel: &Rgba<u8>) -> bool {
+        let [r, g, b, _] = pixel.0.map(i32::from);
+        g > r + 40 && g > b + 40
+    }
+
+    #[test]
+    fn a_boss_shows_over_the_enemy_side_and_in_the_header_but_never_on_units() {
+        let (unit, artifact) = (named, no_artifact);
+        let mut with_lookup = pictures(&unit, &artifact);
+        with_lookup.boss = Some(&test_boss);
+        let style = PlayerStyle::default();
+        let plain_team = team_with_unit(None);
+        let mut boss_team = plain_team.clone();
+        boss_team.boss = Some("novik".into());
+        let without = team_picture(&plain_team, "A", &plain(), &style, &with_lookup);
+        let with = team_picture(&boss_team, "A", &plain(), &style, &with_lookup);
+        assert_eq!(with.dimensions(), without.dimensions());
+        let (unit_x, unit_y) = tile_center(&plain_team, 1);
+        let board_top = (CARD_MARGIN + CARD_HEADER) as u32;
+        let middle = with.height() / 2;
+        assert!((unit_y as u32) > middle, "the unit stands on the own side");
+        // The banner shows on the enemy side (upper part of the board).
+        let green = (board_top..middle)
+            .flat_map(|y| (0..with.width()).map(move |x| (x, y)))
+            .filter(|&(x, y)| greenish(with.get_pixel(x, y)))
+            .count();
+        assert!(green > 500, "{green} banner pixels");
+        assert!(!(0..without.height())
+            .flat_map(|y| (0..without.width()).map(move |x| (x, y)))
+            .any(|(x, y)| greenish(without.get_pixel(x, y))));
+        // The unit is not covered.
+        for dy in -20..=20 {
+            for dx in -20..=20 {
+                let (x, y) = ((unit_x as i32 + dx) as u32, (unit_y as i32 + dy) as u32);
+                assert_eq!(with.get_pixel(x, y), without.get_pixel(x, y));
+            }
+        }
+        // The head in the header, at the right.
+        let header = (CARD_MARGIN as u32..board_top)
+            .flat_map(|y| (with.width() / 2..with.width()).map(move |x| (x, y)))
+            .filter(|&(x, y)| {
+                let [r, g, b, _] = with.get_pixel(x, y).0;
+                b > 200 && r < 90 && g < 90
+            })
+            .count();
+        assert!(header > 300, "{header} head pixels");
+        // The credit in the footer.
+        let footer = (with.height() - FOOTER as u32..with.height())
+            .flat_map(|y| (0..with.width()).map(move |x| (x, y)))
+            .any(|(x, y)| with.get_pixel(x, y) != without.get_pixel(x, y));
+        assert!(footer, "the footer credits the boss art");
+    }
+
+    #[test]
+    fn without_a_boss_the_picture_stays_as_it_was() {
+        let (unit, artifact) = (named, no_artifact);
+        let no_lookup = pictures(&unit, &artifact);
+        let mut with_lookup = pictures(&unit, &artifact);
+        with_lookup.boss = Some(&test_boss);
+        let style = PlayerStyle::default();
+        let team = team_with_unit(None);
+        let before = team_picture(&team, "A", &plain(), &style, &no_lookup);
+        assert_eq!(
+            team_picture(&team, "A", &plain(), &style, &with_lookup),
+            before
+        );
+        // A boss the list does not know draws nothing either.
+        let mut unknown = team.clone();
+        unknown.boss = Some("gone".into());
+        assert_eq!(
+            team_picture(&unknown, "A", &plain(), &style, &with_lookup),
+            before
+        );
+        let mut comp = Comp::new();
+        comp.teams = vec![team.clone(), team];
+        assert_eq!(
+            all_teams_picture(&comp, &with_lookup),
+            all_teams_picture(&comp, &no_lookup)
+        );
+    }
+
+    #[test]
+    fn all_teams_credit_the_boss_art_even_without_logo() {
+        let (unit, artifact) = (named, no_artifact);
+        let mut with_lookup = pictures(&unit, &artifact);
+        with_lookup.boss = Some(&test_boss);
+        let mut comp = Comp::new();
+        comp.options.hide_logo = true;
+        let mut team = team_with_unit(None);
+        comp.teams = vec![team.clone()];
+        let plain_height = all_teams_picture(&comp, &with_lookup).unwrap().height();
+        team.boss = Some("novik".into());
+        comp.teams = vec![team];
+        let with = all_teams_picture(&comp, &with_lookup).unwrap();
+        assert_eq!(with.height(), plain_height + FOOTER as u32);
+    }
+
     fn tile_center(team: &Team, id: u8) -> (f32, f32) {
         scene(team, &plain(), true)
             .items
@@ -1992,6 +2343,104 @@ mod tests {
         ];
         let c = all_teams_picture(&comp, &pictures).expect("teams");
         c.save(format!("{out}/design-c.png")).expect("save c");
+    }
+
+    #[test]
+    #[ignore = "writes files for a visual check"]
+    fn sample_boss_pictures() {
+        let assets = std::env::var("ADBHELPER_SAMPLE_ASSETS").expect("ADBHELPER_SAMPLE_ASSETS");
+        let out = std::env::var("ADBHELPER_SAMPLE_DIR").expect("ADBHELPER_SAMPLE_DIR");
+        let boss_key = std::env::var("ADBHELPER_SAMPLE_BOSS").unwrap_or_else(|_| "novik".into());
+        let heroes = [
+            ("aliceth", "Wilder"),
+            ("alna", "Wilder"),
+            ("alsa", "Graveborn"),
+            ("aneva", "Lightbearer"),
+            ("antandra", "Wilder"),
+        ];
+        // By content: many release pictures are WebP named `.png`.
+        let open = |file: String| {
+            let bytes = std::fs::read(file).ok()?;
+            image::load_from_memory(&bytes)
+                .ok()
+                .map(|image| image.to_rgba8())
+        };
+        let unit = |id: &UnitId| {
+            let UnitId::Hero(key) = id else {
+                return named(id);
+            };
+            let mut name = key.clone();
+            name[..1].make_ascii_uppercase();
+            UnitPicture {
+                name,
+                faction: heroes
+                    .iter()
+                    .find(|(h, _)| h == key)
+                    .map(|(_, f)| (*f).to_owned()),
+                hex: open(format!("{assets}/hexes/heroes/{key}.png")),
+                ..named(id)
+            }
+        };
+        let artifact = |key: &str| open(format!("{assets}/comp/artifacts/{key}.png"));
+        let icon =
+            |faction: &str| open(format!("{assets}/factions/{}.png", faction.to_lowercase()));
+        let map = |_: &str| "Arena".to_owned();
+        let list: crate::comp::bosses::BossFile = serde_json::from_slice(
+            &std::fs::read(format!("{assets}/data/bosses.json")).expect("bosses.json"),
+        )
+        .expect("boss list");
+        let boss = |key: &str| {
+            let boss = list.bosses.iter().find(|boss| boss.key == key)?;
+            let picture = |file: &Option<String>| {
+                file.as_ref()
+                    .and_then(|file| open(format!("{assets}/{file}")))
+            };
+            Some(BossPicture {
+                name: boss.name.clone(),
+                banner: picture(&boss.banner),
+                head: picture(&boss.head),
+            })
+        };
+        let mut pictures = pictures(&unit, &artifact);
+        pictures.logo = load_logo();
+        pictures.faction_icon = Some(&icon);
+        pictures.map_name = Some(&map);
+        pictures.boss = Some(&boss);
+        let own: Vec<u8> = grid()
+            .iter()
+            .map(|(id, _)| *id)
+            .filter(|id| Team::new().board.tile(*id).kind == TileKind::Player)
+            .collect();
+        let mut team = Team::new();
+        team.name = "Dream Realm".into();
+        team.comment = "Boss <50%".into();
+        team.boss = Some(boss_key);
+        for (index, id) in own.iter().take(5).enumerate() {
+            team.units.insert(*id, placed(heroes[index].0, None));
+        }
+        team.artifacts[0][0] = Some("bladestorm".into());
+        let style = PlayerStyle::default();
+        let a = team_picture(
+            &team,
+            "Dream Realm",
+            &ViewOptions::default(),
+            &style,
+            &pictures,
+        );
+        a.save(format!("{out}/boss-a.png")).expect("save a");
+        let options = ViewOptions {
+            enemy: true,
+            ..ViewOptions::default()
+        };
+        let b = team_picture(&team, "Dream Realm", &options, &style, &pictures);
+        b.save(format!("{out}/boss-b.png")).expect("save b");
+        let mut comp = Comp::new();
+        let mut second = team.clone();
+        second.name = "Backup".into();
+        second.boss = Some("king-croaker".into());
+        comp.teams = vec![team, second];
+        let c = all_teams_picture(&comp, &pictures).expect("teams");
+        c.save(format!("{out}/boss-c.png")).expect("save c");
     }
 
     #[test]

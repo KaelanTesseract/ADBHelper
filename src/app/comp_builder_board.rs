@@ -242,8 +242,8 @@ impl CompBuilder {
 
     /// Name and comment of the shown team, above its board.
     fn team_text(&mut self, ui: &mut egui::Ui) {
-        let team = &mut self.comp.teams[self.team];
         ui.horizontal(|ui| {
+            let team = &mut self.comp.teams[self.team];
             ui.add(
                 egui::TextEdit::singleline(&mut team.name)
                     .id_salt("comp-team-name")
@@ -256,7 +256,10 @@ impl CompBuilder {
                 egui::RichText::new(super::comp_builder::map_name(&team.map))
                     .color(ColorTokens::TEXT_SECONDARY),
             );
+            ui.add_space(SpaceTokens::LG);
+            self.boss_picker(ui);
         });
+        let team = &mut self.comp.teams[self.team];
         let line = ui.text_style_height(&egui::TextStyle::Body);
         egui::ScrollArea::vertical()
             .id_salt("comp-team-comment")

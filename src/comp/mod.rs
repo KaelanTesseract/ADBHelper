@@ -1,6 +1,7 @@
 //! Comp Builder model: UI-free data and rules for arena formations.
 
 pub mod board;
+pub mod bosses;
 pub mod data;
 pub mod store;
 pub mod team;

@@ -98,7 +98,7 @@ them, only the release build downloads them (`scripts/Build-Assets.ps1`) and
 ships them in `ADBHelper-Assets.tar` and the installer. The app itself never
 downloads them.
 
-## Hero skills (gacha.gg)
+## Hero skills and bosses (gacha.gg)
 
 The hero skills in the Comp Builder's skill window (names, cooldowns, unlocks,
 descriptions and every skill level) and the base stats per ascension come from
@@ -108,6 +108,15 @@ The data is not stored in the repository: only the release build reads the
 hero pages (`examples/fetch-hero-skills.rs`, run by
 `scripts/Build-Assets.ps1`) and ships the result as `data/hero-skills.json` in
 `ADBHelper-Assets.tar` and the installer. The app itself never downloads it.
+
+The Dream Realm bosses of the Comp Builder (boss names, their groups and the
+boss pictures) also come from gacha.gg, with the same written permission
+(2026-11-28), including their pictures. The pictures belong to the game's
+publisher. Only the release build reads the bosses page
+(`examples/fetch-bosses.rs`, run by `scripts/Build-Assets.ps1`) and ships
+`data/bosses.json` and the pictures in `comp/bosses/` in
+`ADBHelper-Assets.tar` and the installer; the app never downloads them. A
+share picture with a boss picture credits gacha.gg in its footer.
 
 ## Rust crates
 

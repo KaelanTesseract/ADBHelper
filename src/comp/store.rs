@@ -165,6 +165,7 @@ fn normalize(loaded: Team, known_heroes: &BTreeSet<String>, specials: &BTreeSet<
     let mut team = Team {
         name: cut(loaded.name, MAX_NAME_CHARS),
         comment: cut(loaded.comment, MAX_COMMENT_CHARS),
+        boss: loaded.boss.filter(|key| !key.is_empty()),
         ..Team::new()
     };
     let preset_key = maps()
@@ -218,6 +219,7 @@ mod tests {
         comp.teams[3].units.get_mut(&1).unwrap().ascension = Some("Mythic+".into());
         comp.teams[3].units.get_mut(&1).unwrap().ex_level = Some(30);
         comp.teams[3].set_artifact(Side::Enemy, 1, Some("x".into()));
+        comp.teams[3].boss = Some("novik".into());
         let bytes = to_bytes(&comp).unwrap();
         assert_eq!(parse(&bytes, &heroes(&["a"])).unwrap(), comp);
     }
@@ -234,6 +236,7 @@ mod tests {
         assert_eq!(comp.teams.len(), 1);
         assert_eq!(comp.teams[0].map, "arena1");
         assert_eq!(comp.teams[0].artifacts[0].len(), 1);
+        assert_eq!(comp.teams[0].boss, None);
         assert!(comp.options.numbers && !comp.options.grid);
     }
 

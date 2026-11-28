@@ -1,8 +1,8 @@
 # Builds ADBHelper-Assets.tar: every picture the app shows (hero portraits,
-# faction and class symbols, Comp Builder artifacts and units) and the hero
-# skills from gacha.gg. Only the release build downloads them; users get them
-# with the installer or the tar.
-# Layout: portraits/, factions/, classes/, comp/artifacts/, comp/units/, hexes/heroes/, hexes/units/, data/hero-skills.json, assets.json
+# faction and class symbols, Comp Builder artifacts, units and bosses), the
+# hero skills and the Dream Realm bosses from gacha.gg. Only the release build
+# downloads them; users get them with the installer or the tar.
+# Layout: portraits/, factions/, classes/, comp/artifacts/, comp/units/, hexes/heroes/, hexes/units/, comp/bosses/, data/hero-skills.json, data/bosses.json, assets.json
 param(
     [string]$Destination = 'target/assets',
     [Parameter(Mandatory = $true)][string]$Version
@@ -62,6 +62,14 @@ if ($LASTEXITCODE -ne 0) { throw 'fetch-hero-skills failed.' }
 $skills = Get-Content -LiteralPath (Join-Path $Destination 'data/hero-skills.json') -Raw | ConvertFrom-Json
 $withSkills = @($skills.heroes.PSObject.Properties | Where-Object { @($_.Value.skills).Count -gt 0 }).Count
 if ($withSkills -lt 120) { throw "Only $withSkills heroes have skills in data/hero-skills.json (at least 120 expected)." }
+
+# Dream Realm bosses from gacha.gg (written permission, see THIRD_PARTY.md):
+# data/bosses.json with names and groups, pictures in comp/bosses/.
+cargo run --release --locked --example fetch-bosses -- $Destination
+if ($LASTEXITCODE -ne 0) { throw 'fetch-bosses failed.' }
+$bosses = Get-Content -LiteralPath (Join-Path $Destination 'data/bosses.json') -Raw | ConvertFrom-Json
+$bossCount = @($bosses.bosses).Count
+if ($bossCount -lt 8) { throw "Only $bossCount bosses in data/bosses.json (at least 8 expected)." }
 
 # Every picture must be a real image (PNG or WebP), never an HTML error page.
 # The bytes stay as downloaded: many portraits are WebP although they are

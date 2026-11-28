@@ -53,6 +53,9 @@ pub struct Team {
     pub units: BTreeMap<u8, Placed>,
     /// `[own, enemy]`, each with one entry per artifact slot of the map.
     pub artifacts: [Vec<Option<String>>; 2],
+    /// The boss the team is for (key in `data/bosses.json`); `None` draws
+    /// no boss.
+    pub boss: Option<String>,
 }
 
 impl Default for Team {
@@ -85,6 +88,7 @@ impl Team {
             board: Board::default(),
             units: BTreeMap::new(),
             artifacts: [Vec::new(), Vec::new()],
+            boss: None,
         };
         team.set_map(DEFAULT_MAP);
         team
@@ -183,13 +187,16 @@ impl Team {
         self.units.clear();
     }
 
-    /// Units, artifacts and map back to the start; name and comment stay.
+    /// Units, artifacts and map back to the start; name, comment and boss
+    /// stay.
     pub fn clear_all(&mut self) {
         let name = std::mem::take(&mut self.name);
         let comment = std::mem::take(&mut self.comment);
+        let boss = self.boss.take();
         *self = Team {
             name,
             comment,
+            boss,
             ..Team::new()
         };
     }

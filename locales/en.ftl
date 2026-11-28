@@ -813,6 +813,10 @@ comp-clear-team-yes = Clear team
 comp-team-default-name = Team { $number }
 comp-team-name-hint = Team name
 comp-team-comment-hint = Comment for the picture, e.g. who to focus first
+comp-boss = Boss
+comp-boss-none = No boss
+comp-boss-hint = The boss this team is for; its picture shows on the share picture.
+comp-boss-missing = The boss list comes with the picture package.
 comp-add-team = Add a team
 comp-add-team-limit = At most { $max } teams.
 comp-remove-team = Remove this team
@@ -832,3 +836,4 @@ comp-all-teams-done = Picture of all teams copied and saved: { $path }
 comp-all-teams-empty = All teams are empty.
 
 comp-picture-heroes = Heroes: { $count }
+comp-picture-boss-credit = Boss art: gacha.gg
