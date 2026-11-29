@@ -1,0 +1,114 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  :root {
+    --glow: #47E3E0;
+    --glow-soft: rgba(71, 227, 224, 0.35);
+    --text: #F2F4F7;
+    --muted: #A9B4BE;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1536px; height: 1024px; overflow: hidden; }
+  body {
+    background:
+      radial-gradient(ellipse 900px 520px at 50% -8%, rgba(71, 227, 224, 0.16), transparent 70%),
+      radial-gradient(ellipse 700px 420px at 50% 112%, rgba(71, 227, 224, 0.10), transparent 70%),
+      linear-gradient(#0b0d10, #07080a);
+    font-family: "Segoe UI Variable Display", "Segoe UI", sans-serif;
+    color: var(--text);
+    position: relative;
+  }
+  body::before {
+    content: ""; position: absolute; inset: 0;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='97' viewBox='0 0 56 97'%3E%3Cpath d='M28 0l28 16v32L28 64 0 48V16zM28 64v33M0 16L-28 0M56 16l28-16' fill='none' stroke='rgba(255,255,255,0.045)' stroke-width='1.5'/%3E%3C/svg%3E");
+    background-size: 56px 97px;
+    mask-image: radial-gradient(ellipse at center, black 40%, transparent 85%);
+  }
+  .page { position: relative; padding: 60px 56px 0; text-align: center; }
+  .brand { display: flex; align-items: center; justify-content: center; gap: 22px; }
+  .brand img { height: 70px; filter: drop-shadow(0 0 14px var(--glow-soft)); }
+  .brand .name { font-size: 46px; font-weight: 700; letter-spacing: 0.3px; }
+  .brand .bar { width: 2px; height: 46px; background: rgba(255,255,255,0.35); }
+  .pill {
+    border: 3px solid var(--glow); border-radius: 40px; padding: 6px 26px 8px;
+    font-size: 34px; font-weight: 800; letter-spacing: 1.5px; color: var(--glow);
+    box-shadow: 0 0 22px var(--glow-soft), inset 0 0 14px rgba(71,227,224,0.18);
+  }
+  h1 { margin-top: 26px; font-size: 84px; font-weight: 800; letter-spacing: -1px; line-height: 1.05; }
+  .sub { display: flex; align-items: center; justify-content: center; gap: 22px; margin-top: 18px; font-size: 32px; color: var(--muted); }
+  .sub .line { width: 230px; height: 2px; background: linear-gradient(90deg, transparent, var(--glow)); }
+  .sub .line.r { background: linear-gradient(90deg, var(--glow), transparent); }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 30px; margin-top: 48px; }
+  .card {
+    display: flex; align-items: center; gap: 20px; text-align: left;
+    height: 232px; padding: 0 26px;
+    border: 2px solid rgba(71, 227, 224, 0.55); border-radius: 22px;
+    background: linear-gradient(160deg, rgba(71,227,224,0.07), rgba(255,255,255,0.015));
+    box-shadow: 0 0 26px rgba(71,227,224,0.12), inset 0 0 22px rgba(71,227,224,0.05);
+  }
+  .card svg { width: 76px; height: 76px; flex: none; stroke: var(--glow); fill: none; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; filter: drop-shadow(0 0 8px var(--glow-soft)); }
+  .card .divider { width: 2px; align-self: stretch; margin: 46px 0; background: rgba(71,227,224,0.45); flex: none; }
+  .card h2 { font-size: 34px; font-weight: 700; line-height: 1.15; white-space: nowrap; }
+  .card p { margin-top: 10px; font-size: 25px; color: var(--muted); line-height: 1.25; }
+  .tag { display: inline-block; margin-left: 8px; padding: 1px 10px 3px; border-radius: 10px; font-size: 18px; font-weight: 700; vertical-align: 6px; color: #0b0d10; background: #F1F05C; }
+  .footer { display: flex; align-items: center; justify-content: center; gap: 16px; margin-top: 52px; font-size: 34px; font-weight: 600; }
+  .footer svg { width: 36px; height: 36px; fill: var(--glow); }
+
+  .grid { grid-template-columns: repeat(2, 1fr); gap: 28px 30px; margin-top: 44px; }
+  .card { height: 214px; }
+  .num { position: absolute; }
+  .card { position: relative; }
+  .step { flex: none; width: 50px; height: 50px; border-radius: 50%; border: 2px solid var(--glow); color: var(--glow);
+          font-size: 28px; font-weight: 800; display: flex; align-items: center; justify-content: center;
+          box-shadow: 0 0 14px var(--glow-soft); }
+  .card p { font-size: 26px; }
+  .note { display: inline-flex; align-items: center; gap: 14px; margin-top: 36px; font-size: 29px; color: var(--muted); }
+  .note b { color: var(--text); font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="brand">
+    <img src="../../assets/adbhelper-logo-v2.png" alt="">
+    <span class="name">ADBHelper</span>
+    <span class="bar"></span>
+    <span class="pill">RELEASE 0.7.0</span>
+  </div>
+  <h1>Comp Builder is here</h1>
+  <div class="sub"><span class="line"></span>Plan your teams right inside ADBHelper<span class="line r"></span></div>
+
+  <div class="grid">
+    <div class="card">
+      <svg viewBox="0 0 64 64"><path d="M20 6l10 6v12l-10 6-10-6V12z"/><path d="M44 6l10 6v12l-10 6-10-6V12z"/><path d="M32 30l10 6v12l-10 6-10-6V36z"/></svg>
+      <span class="divider"></span>
+      <div><h2>Plan on the board</h2><p>Heroes, artifacts, tile tools and arena presets</p></div>
+    </div>
+    <div class="card">
+      <svg viewBox="0 0 64 64"><path d="M14 50l-4-30 12 10 10-18 10 18 12-10-4 30z"/><circle cx="25" cy="40" r="3"/><circle cx="39" cy="40" r="3"/></svg>
+      <span class="divider"></span>
+      <div><h2>A boss for every team</h2><p>Name, comment and Dream Realm boss</p></div>
+    </div>
+    <div class="card">
+      <svg viewBox="0 0 64 64"><rect x="8" y="12" width="48" height="36" rx="5"/><path d="M8 40l14-12 10 9 8-6 16 12"/><circle cx="42" cy="22" r="4"/><path d="M24 56h16"/></svg>
+      <span class="divider"></span>
+      <div><h2>Share as a picture</h2><p>One team or all, to clipboard or PNG</p></div>
+    </div>
+    <div class="card">
+      <svg viewBox="0 0 64 64"><path d="M16 8h26l8 8v40H16z"/><path d="M24 8v14h16V8"/><path d="M24 36h18M24 44h12"/></svg>
+      <span class="divider"></span>
+      <div><h2>Saved teams</h2><p>Keep, search and reload your setups</p></div>
+    </div>
+  </div>
+
+  <div class="note"><b>All pictures come with ADBHelper,</b> signed and included in every update.</div>
+
+  <div class="footer">
+    <svg viewBox="0 0 24 24"><path d="M2 4.5l8.2-1.1v8H2zM11.2 3.2L22 1.7v9.7H11.2zM2 12.6h8.2v8L2 19.4zM11.2 12.6H22v9.7l-10.8-1.5z"/></svg>
+    Windows x64 installer
+  </div>
+</div>
+</body>
+</html>
+<!-- Rendered with: msedge --headless=new --window-size=1536,1024 --screenshot=ADBHelper-v0.7.0.png v0.7.0-graphic.html -->
