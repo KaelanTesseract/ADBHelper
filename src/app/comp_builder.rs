@@ -131,6 +131,16 @@ pub(super) struct CompBuilder {
     pub(super) saved_folder: Option<std::path::PathBuf>,
     /// The bosses of the picture package; read once, `None` until then.
     pub(super) bosses: Option<Vec<crate::comp::bosses::Boss>>,
+    /// The saved teams; read once (`library_loaded`).
+    pub(super) library: crate::comp::saved::Library,
+    pub(super) library_loaded: bool,
+    /// `saved-teams.json` exists but could not be used: it is not written.
+    pub(super) library_save_off: bool,
+    pub(super) library_search: String,
+    /// The shown team has the name of a saved team and waits for "Yes".
+    pub(super) confirm_overwrite: bool,
+    /// Saved team waiting for its deletion to be confirmed.
+    pub(super) confirm_delete_saved: Option<usize>,
 }
 
 /// Whether a unit fits the search text: name, faction or class contain it,
@@ -260,6 +270,7 @@ impl CompBuilder {
             });
             self.loaded = true;
         }
+        self.ensure_library();
         self.team = self.team.min(self.comp.teams.len().saturating_sub(1));
         if !self.units_loaded {
             self.load_units(context);
@@ -1007,6 +1018,8 @@ impl PlayerApp {
         builder.confirm_clear_all(ui.ctx());
         builder.confirm_clear_team(ui.ctx());
         builder.confirm_remove_team(ui.ctx());
+        builder.confirm_overwrite(ui.ctx());
+        builder.confirm_delete_saved(ui.ctx());
         builder.presets_window(ui.ctx());
         builder.customize_window(ui.ctx());
         builder.paint_drag(ui.ctx());

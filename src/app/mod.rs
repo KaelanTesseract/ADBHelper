@@ -6,6 +6,7 @@ mod comp_builder;
 mod comp_builder_ascensions;
 mod comp_builder_board;
 mod comp_builder_bosses;
+mod comp_builder_saved;
 mod comp_builder_tools;
 mod daily_editor;
 mod dashboard;

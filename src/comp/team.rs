@@ -236,7 +236,9 @@ impl Team {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.units.is_empty() && self.artifacts.iter().flatten().all(Option::is_none)
+        self.units.is_empty()
+            && self.boss.is_none()
+            && self.artifacts.iter().flatten().all(Option::is_none)
     }
 }
 
@@ -312,6 +314,19 @@ impl Comp {
             .map(default_team_name)
             .find(|name| self.teams.iter().all(|team| team.name.trim() != name))
             .expect("some number is free")
+    }
+
+    /// Puts a team from the library into the comp: it replaces team
+    /// `current` when that one is completely empty (a boss counts), else it
+    /// becomes a new team at the end. Gives the team's index, or `None` when
+    /// a new team is needed at `MAX_TEAMS`.
+    pub fn load_team(&mut self, current: usize, team: Team) -> Option<usize> {
+        let index = match self.teams.get(current) {
+            Some(shown) if shown.is_empty() => current,
+            _ => self.add_team()?,
+        };
+        self.teams[index] = team;
+        Some(index)
     }
 
     /// Appends a new empty team with the next default name; its index, or
@@ -576,5 +591,60 @@ mod tests {
         assert_eq!(named("COM1").file_stem(6), "team-7");
         assert_eq!(named("").title(2), "Team 3");
         assert_eq!(named(" Push ").title(2), "Push");
+    }
+
+    #[test]
+    fn a_team_with_only_a_boss_is_not_empty() {
+        let mut team = Team::new();
+        assert!(team.is_empty());
+        team.boss = Some("novik".into());
+        assert!(!team.is_empty());
+    }
+
+    fn saved(name: &str) -> Team {
+        let mut team = Team::new();
+        team.name = name.into();
+        team.place(tiles_of(&team, Side::Player)[0], hero("a"))
+            .unwrap();
+        team
+    }
+
+    #[test]
+    fn loading_into_an_empty_team_replaces_it() {
+        let mut comp = Comp::new();
+        comp.add_team();
+        assert_eq!(comp.load_team(1, saved("Push")), Some(1));
+        assert_eq!(comp.teams.len(), 2);
+        assert_eq!(comp.teams[1].name, "Push");
+        assert_eq!(comp.teams[1].units.len(), 1);
+    }
+
+    #[test]
+    fn loading_into_a_used_team_adds_a_new_one() {
+        let mut comp = Comp::new();
+        comp.teams[0] = saved("First");
+        assert_eq!(comp.load_team(0, saved("Push")), Some(1));
+        assert_eq!(comp.teams.len(), 2);
+        assert_eq!(comp.teams[0].name, "First");
+        assert_eq!(comp.teams[1].name, "Push");
+        // A team with only a boss is used, too.
+        comp.teams[1] = Team::new();
+        comp.teams[1].boss = Some("novik".into());
+        assert_eq!(comp.load_team(1, saved("Third")), Some(2));
+        assert_eq!(comp.teams[1].boss.as_deref(), Some("novik"));
+    }
+
+    #[test]
+    fn loading_stops_at_the_team_limit() {
+        let mut comp = Comp::new();
+        comp.teams[0] = saved("First");
+        while comp.add_team().is_some() {}
+        comp.teams[MAX_TEAMS - 1] = saved("Last");
+        assert_eq!(comp.load_team(MAX_TEAMS - 1, saved("Push")), None);
+        assert_eq!(comp.teams.len(), MAX_TEAMS);
+        assert_eq!(comp.teams[MAX_TEAMS - 1].name, "Last");
+        // An empty shown team is still replaced at the limit.
+        comp.teams[5] = Team::new();
+        assert_eq!(comp.load_team(5, saved("Push")), Some(5));
     }
 }

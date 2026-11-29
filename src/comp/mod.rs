@@ -3,6 +3,7 @@
 pub mod board;
 pub mod bosses;
 pub mod data;
+pub mod saved;
 pub mod store;
 pub mod team;
 

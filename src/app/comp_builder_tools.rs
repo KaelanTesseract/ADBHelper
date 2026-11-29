@@ -270,6 +270,8 @@ impl CompBuilder {
             self.customize_open = true;
         }
         ui.add_space(SpaceTokens::SM);
+        self.saved_teams_section(ui);
+        ui.add_space(SpaceTokens::SM);
         ui.horizontal_wrapped(|ui| {
             for (tab, label) in [
                 (LeftTab::Artifacts, tr!("comp-left-artifacts")),

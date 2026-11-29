@@ -275,11 +275,12 @@ impl CompBuilder {
         let map_width = map.size().x;
         let boss_label = super::comp_builder_bosses::boss_label_width(ui);
         let picker = super::comp_builder_bosses::PICKER_WIDTH;
+        let save = super::comp_builder_saved::save_button_width(ui);
         let boss_row = boss_label + spacing + picker;
         let one_row =
-            width >= NAME_MIN_WIDTH + map_width + SpaceTokens::LG + boss_row + 3.0 * spacing;
+            width >= NAME_MIN_WIDTH + map_width + SpaceTokens::LG + boss_row + save + 4.0 * spacing;
         let name_width = if one_row {
-            width - map_width - SpaceTokens::LG - boss_row - 3.0 * spacing
+            width - map_width - SpaceTokens::LG - boss_row - save - 4.0 * spacing
         } else {
             width - map_width - spacing
         };
@@ -297,12 +298,14 @@ impl CompBuilder {
             if one_row {
                 ui.add_space(SpaceTokens::LG);
                 self.boss_picker(ui, picker);
+                self.save_team_button(ui);
             }
         });
         if !one_row {
             ui.horizontal(|ui| {
-                let left = ui.available_width() - boss_label - spacing;
+                let left = ui.available_width() - boss_label - save - 2.0 * spacing;
                 self.boss_picker(ui, left.clamp(80.0, picker));
+                self.save_team_button(ui);
             });
         }
         let team = &mut self.comp.teams[self.team];

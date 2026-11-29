@@ -68,7 +68,7 @@ fn texture_key(boss: &Boss) -> String {
 
 impl CompBuilder {
     /// Reads the boss list and its heads once (again after new pictures).
-    fn ensure_bosses(&mut self, context: &egui::Context) {
+    pub(super) fn ensure_bosses(&mut self, context: &egui::Context) {
         if self.bosses.is_some() {
             return;
         }

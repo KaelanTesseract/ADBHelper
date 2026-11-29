@@ -161,6 +161,12 @@ fn cut(text: String, limit: usize) -> String {
     }
 }
 
+/// One team repaired as `parse` does it, for the saved-teams library.
+pub(super) fn repair(team: Team, known_heroes: &BTreeSet<String>) -> Team {
+    let specials: BTreeSet<&str> = special_units().iter().map(|s| s.key.as_str()).collect();
+    normalize(team, known_heroes, &specials)
+}
+
 fn normalize(loaded: Team, known_heroes: &BTreeSet<String>, specials: &BTreeSet<&str>) -> Team {
     let mut team = Team {
         name: cut(loaded.name, MAX_NAME_CHARS),
