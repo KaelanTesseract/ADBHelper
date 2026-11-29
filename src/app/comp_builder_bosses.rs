@@ -2,9 +2,10 @@
 //! (`data/bosses.json`, from gacha.gg), the picker next to the team name
 //! and the boss pictures for the share picture.
 
-use super::comp_builder::{texture, CompBuilder};
+use super::comp_builder::{show_skill, texture, CompBuilder};
 use super::*;
-use crate::comp::bosses::{Boss, BossFile, FILE};
+use crate::afk_journey::progression::hero_db::{Skill, SkillLevel};
+use crate::comp::bosses::{Boss, BossFile, BossSkill, FILE, GACHA, PASSIVE, ULTIMATE};
 use crate::comp_image::{BossArt, BossPicture};
 
 /// Edge of a boss head in the picker.
@@ -164,6 +165,142 @@ impl CompBuilder {
                 }
             }
         });
+        // Right-click on the picker: the skills of the chosen boss.
+        if response.response.secondary_clicked() {
+            if let Some(key) = &team.boss {
+                self.boss_window = Some(key.clone());
+            }
+        }
         response.response.on_hover_text(tr!("comp-boss-hint"));
+    }
+
+    /// The skills of the boss whose window is open, like a hero's skill
+    /// window: centred, 560 wide, the boss name as title.
+    pub(super) fn boss_skill_window(&mut self, context: &egui::Context) {
+        let Some(key) = &self.boss_window else {
+            return;
+        };
+        let boss = self
+            .bosses
+            .as_deref()
+            .and_then(|bosses| bosses.iter().find(|boss| &boss.key == key));
+        let title = boss.map_or_else(|| key.clone(), |boss| boss.name.clone());
+        let skills: Vec<Skill> = boss.map_or_else(Vec::new, |boss| {
+            boss.skills.iter().map(shown_skill).collect()
+        });
+        let credit = boss.and_then(|boss| credit_key(&boss.skills));
+        let mut open = true;
+        egui::Window::new(title)
+            .id(egui::Id::unique("comp-boss-skill-window"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .default_width(560.0)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .show(context, |ui| {
+                if skills.is_empty() {
+                    ui.label(tr!("comp-boss-skills-none"));
+                }
+                egui::ScrollArea::vertical()
+                    .max_height(600.0)
+                    .show(ui, |ui| {
+                        for skill in &skills {
+                            show_skill(ui, skill);
+                        }
+                        if let Some(credit) = credit {
+                            ui.label(
+                                egui::RichText::new(credit)
+                                    .small()
+                                    .color(ColorTokens::TEXT_SECONDARY),
+                            );
+                        }
+                    });
+            });
+        if !open {
+            self.boss_window = None;
+        }
+    }
+}
+
+/// A boss skill in the shape of the hero skill window: the ultimate wears
+/// the ULT badge, the others "Active" or "Passive".
+fn shown_skill(skill: &BossSkill) -> Skill {
+    let slot = match skill.kind.as_str() {
+        ULTIMATE => "ult",
+        PASSIVE => "passive",
+        _ => "active",
+    };
+    Skill {
+        slot: slot.into(),
+        name: skill.name.clone(),
+        cooldown_s: skill.cooldown_s,
+        initial_cooldown_s: skill.initial_cooldown_s,
+        text: skill.text.clone(),
+        levels: skill
+            .levels
+            .iter()
+            .map(|level| SkillLevel {
+                level: level.level,
+                text: level.text.clone(),
+                ..SkillLevel::default()
+            })
+            .collect(),
+        source: skill.source.clone(),
+        ..Skill::default()
+    }
+}
+
+/// The credit line for the source of the skills, if any are shown.
+fn credit_key(skills: &[BossSkill]) -> Option<String> {
+    let first = skills.first()?;
+    Some(if first.source == GACHA {
+        tr!("comp-boss-skills-credit-gacha").to_string()
+    } else {
+        tr!("comp-boss-skills-credit-yaphalla").to_string()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::comp::bosses::{BossSkillLevel, ACTIVE, YAPHALLA_SOURCE};
+
+    fn skill(kind: &str, source: &str) -> BossSkill {
+        BossSkill {
+            name: "Water Bomb".into(),
+            kind: kind.into(),
+            cooldown_s: Some(12.0),
+            text: "Hits.".into(),
+            levels: vec![BossSkillLevel {
+                level: 2,
+                text: "Hits more.".into(),
+            }],
+            source: source.into(),
+            ..BossSkill::default()
+        }
+    }
+
+    #[test]
+    fn boss_skills_wear_the_badge_of_their_kind() {
+        assert_eq!(shown_skill(&skill(ULTIMATE, GACHA)).slot, "ult");
+        assert_eq!(shown_skill(&skill(PASSIVE, GACHA)).slot, "passive");
+        let shown = shown_skill(&skill(ACTIVE, GACHA));
+        assert_eq!(shown.slot, "active");
+        assert_eq!(shown.cooldown_s, Some(12.0));
+        assert_eq!(shown.levels[0].level, 2);
+        assert_eq!(shown.levels[0].text, "Hits more.");
+    }
+
+    #[test]
+    fn the_credit_names_the_source_or_is_absent() {
+        assert_eq!(credit_key(&[]), None);
+        assert_eq!(
+            credit_key(&[skill(ACTIVE, GACHA)]).as_deref(),
+            Some("Skills: gacha.gg")
+        );
+        assert_eq!(
+            credit_key(&[skill(ACTIVE, YAPHALLA_SOURCE)]).as_deref(),
+            Some("Skills: Yaphalla")
+        );
     }
 }

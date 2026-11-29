@@ -110,6 +110,14 @@ installer; `data/bosses.json` marks these bosses with the source `yaphalla`.
 The app never downloads them. A share picture with such a boss credits
 Yaphalla in its footer.
 
+The boss skills (names, cooldowns, descriptions and levels) of the bosses that
+gacha.gg shows no skills for also come from Yaphalla's boss pages
+(`yaphalla.com/bosses/<name>`; its full texts, with the numbers filled in),
+likewise as an explicit exception by the maintainer. Only the release build
+reads them (`examples/fetch-bosses.rs`) and ships them as part of
+`data/bosses.json`; the app never downloads them. The boss skill window credits
+"Skills: Yaphalla".
+
 ## Hero skills and bosses (gacha.gg)
 
 The hero skills in the Comp Builder's skill window (names, cooldowns, unlocks,
@@ -129,6 +137,11 @@ publisher. Only the release build reads the bosses page
 `data/bosses.json` and the pictures in `comp/bosses/` in
 `ADBHelper-Assets.tar` and the installer; the app never downloads them. A
 share picture with a boss picture credits gacha.gg in its footer.
+
+The current-season bosses' skills ("Skills on Hell": names, active or passive,
+cooldowns and descriptions) come from the same bosses page, with the same
+written permission, and ship as part of `data/bosses.json`. The boss skill
+window credits "Skills: gacha.gg".
 
 ## Rust crates
 

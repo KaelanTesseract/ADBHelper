@@ -117,6 +117,8 @@ pub(super) struct CompBuilder {
     save_off: bool,
     confirm_clear_all: bool,
     pub(super) skill_window: Option<SkillWindow>,
+    /// Key of the boss whose skill window is open (right-click on the boss).
+    pub(super) boss_window: Option<String>,
     /// Artifact slot chosen on the board for the next artifact of the list.
     pub(super) selected_artifact: Option<(Side, usize)>,
     /// The Artifacts tab shows the pre-season ones instead of the season's.
@@ -1015,6 +1017,7 @@ impl PlayerApp {
             });
         });
         builder.skill_window(ui.ctx());
+        builder.boss_skill_window(ui.ctx());
         builder.confirm_clear_all(ui.ctx());
         builder.confirm_clear_team(ui.ctx());
         builder.confirm_remove_team(ui.ctx());
@@ -1031,7 +1034,7 @@ impl PlayerApp {
 
 /// One skill: slot and name, cooldowns and unlock, its text, then every
 /// level with its unlock.
-fn show_skill(ui: &mut egui::Ui, skill: &Skill) {
+pub(super) fn show_skill(ui: &mut egui::Ui, skill: &Skill) {
     let slot = slot_label(&skill.slot);
     egui::Frame::new()
         .fill(ColorTokens::BG_FIELD)
@@ -1129,7 +1132,7 @@ fn badge(ui: &mut egui::Ui, text: &str, fill: egui::Color32, strong: bool) {
 fn slot_color(slot: &str) -> egui::Color32 {
     match slot {
         "ult" => egui::Color32::from_rgb(196, 150, 40),
-        "s1" | "s2" | "s3" => egui::Color32::from_rgb(60, 110, 190),
+        "s1" | "s2" | "s3" | "active" => egui::Color32::from_rgb(60, 110, 190),
         "focus" => egui::Color32::from_rgb(40, 140, 125),
         "ex" => egui::Color32::from_rgb(135, 80, 190),
         "enhance" => egui::Color32::from_rgb(200, 105, 45),
@@ -1200,6 +1203,8 @@ fn highlighted(text: &str, color: egui::Color32) -> egui::text::LayoutJob {
 fn slot_label(slot: &str) -> String {
     match slot {
         "ult" => tr!("comp-skill-slot-ult").to_owned(),
+        "active" => tr!("comp-skill-slot-active").to_owned(),
+        "passive" => tr!("comp-skill-slot-passive").to_owned(),
         "s1" => tr!("comp-skill-slot-s1").to_owned(),
         "s2" => tr!("comp-skill-slot-s2").to_owned(),
         "s3" => tr!("comp-skill-slot-s3").to_owned(),

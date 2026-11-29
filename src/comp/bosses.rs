@@ -7,7 +7,13 @@
 //! `data/bosses.json`, and the pictures in `comp/bosses/` from its picture
 //! package.
 //!
-//! Self-contained (serde only) so the example can include this file.
+//! Boss skills: gacha.gg lists them on the same page ("Skills on Hell",
+//! used with written permission) and Yaphalla on each boss page (the
+//! maintainer's explicit exception for its texts); gacha.gg wins where it
+//! has skills.
+//!
+//! Self-contained (serde and serde_json only) so the example can include
+//! this file.
 
 use serde::{Deserialize, Serialize};
 
@@ -52,7 +58,41 @@ pub struct Boss {
     /// Where the boss and its pictures come from: [`GACHA`] (also when
     /// empty, as in older files) or [`YAPHALLA_SOURCE`].
     pub source: String,
+    /// The boss's skills (Hell difficulty); empty where no source has any.
+    /// Older app versions ignore the field.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<BossSkill>,
 }
+
+/// One skill of a boss.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BossSkill {
+    /// "Ultimate", "Skill 2", ... (Yaphalla); empty for gacha.gg.
+    pub slot: String,
+    pub name: String,
+    /// [`ACTIVE`], [`PASSIVE`] or [`ULTIMATE`].
+    pub kind: String,
+    pub cooldown_s: Option<f64>,
+    pub initial_cooldown_s: Option<f64>,
+    /// The full text; empty where the source has none.
+    pub text: String,
+    pub levels: Vec<BossSkillLevel>,
+    /// "gacha.gg" or "yaphalla".
+    pub source: String,
+}
+
+/// What a higher level of a boss skill reads like.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BossSkillLevel {
+    pub level: u32,
+    pub text: String,
+}
+
+pub const ACTIVE: &str = "active";
+pub const PASSIVE: &str = "passive";
+pub const ULTIMATE: &str = "ultimate";
 
 impl Boss {
     /// Whether the boss comes from Yaphalla: its head is a whole hex
@@ -132,6 +172,7 @@ pub fn merge_yaphalla(mut bosses: Vec<Boss>, yaphalla: &[YaphallaBoss]) -> Vec<B
             group: OTHER_GROUP.into(),
             banner: None,
             source: YAPHALLA_SOURCE.into(),
+            skills: Vec::new(),
         });
     }
     bosses
@@ -229,6 +270,273 @@ pub fn parse_bosses_page(html: &str) -> Result<Vec<PageBoss>, String> {
         return Err("no bosses on the page".into());
     }
     Ok(bosses)
+}
+
+/// The Hell skills of every current-season boss section of the gacha.gg
+/// page, as (boss name, skills); a section without the list is left out.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn parse_gacha_skills(html: &str) -> Vec<(String, Vec<BossSkill>)> {
+    let mut found = Vec::new();
+    for (_, section) in blocks(html, "<section", "</section>") {
+        let Some(name) = between(section, "<h3", "</h3>").map(|h| clean_text(after_tag(h))) else {
+            continue;
+        };
+        let Some(start) = section.find("Skills on Hell") else {
+            continue;
+        };
+        let list = &section[start..];
+        let list = &list[..list.find("</ul>").unwrap_or(list.len())];
+        let mut skills = Vec::new();
+        for (_, item) in blocks(list, "<li", "</li>") {
+            let Some(head) = between(item, "font-bold", "</div>") else {
+                continue;
+            };
+            let head = after_tag(head);
+            let skill_name = clean_text(&head[..head.find("<span").unwrap_or(head.len())]);
+            let meta = between(head, "<span", "</span>")
+                .map(|span| clean_text(after_tag(span)))
+                .unwrap_or_default();
+            let text = between(item, "<p", "</p>")
+                .map(|p| clean_text(after_tag(p)))
+                .unwrap_or_default();
+            if skill_name.is_empty() || has_cjk(&skill_name) {
+                continue;
+            }
+            let cooldown_s = meta
+                .split(',')
+                .find(|part| part.contains("cooldown"))
+                .and_then(|part| part.trim().split('s').next()?.trim().parse::<f64>().ok());
+            let kind = if meta.starts_with("passive") {
+                PASSIVE
+            } else {
+                ACTIVE
+            };
+            skills.push(BossSkill {
+                slot: String::new(),
+                name: skill_name,
+                kind: kind.into(),
+                cooldown_s,
+                initial_cooldown_s: None,
+                text: if has_cjk(&text) { String::new() } else { text },
+                levels: Vec::new(),
+                source: GACHA.into(),
+            });
+        }
+        if !skills.is_empty() {
+            found.push((name, skills));
+        }
+    }
+    found
+}
+
+/// The skills on a Yaphalla boss page (`/bosses/<name>`). The page is a
+/// Next.js page; the skills sit in its data as JSON (`"Skills":[…]`) with
+/// the texts as templates (`{SArg0}`, `<ATK>{PlusRatio%}`), which are filled
+/// in here from the skill's `Args`. The text is the full one (not the
+/// short "Lite" one); a skill's levels use their own `Args`.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn parse_yaphalla_skills(html: &str) -> Result<Vec<BossSkill>, String> {
+    #[derive(Deserialize, Default)]
+    #[serde(default, rename_all = "PascalCase")]
+    struct Raw {
+        display_slot: u32,
+        display_name: String,
+        description: Option<String>,
+        args: std::collections::HashMap<String, f64>,
+        #[serde(rename = "CD")]
+        cd: f64,
+        #[serde(rename = "InitCD")]
+        init_cd: f64,
+        levels: Vec<RawLevel>,
+    }
+    #[derive(Deserialize, Default)]
+    #[serde(default, rename_all = "PascalCase")]
+    struct RawLevel {
+        description: Option<String>,
+        args: Option<std::collections::HashMap<String, f64>>,
+        display_level: u32,
+    }
+
+    let data = next_data(html);
+    for (at, _) in data.match_indices("\"Skills\":[") {
+        let mut de = serde_json::Deserializer::from_str(&data[at + 9..]);
+        let Ok(raw) = <Vec<Option<Raw>>>::deserialize(&mut de) else {
+            continue;
+        };
+        let mut skills = Vec::new();
+        for raw in raw.into_iter().flatten() {
+            let name = raw.display_name.trim().to_owned();
+            if name.is_empty() || has_cjk(&name) {
+                continue;
+            }
+            let base = raw.description.clone().unwrap_or_default();
+            let text = render_template(&base, &raw.args);
+            let levels = raw
+                .levels
+                .iter()
+                .filter(|level| level.display_level > 0)
+                .filter_map(|level| {
+                    let mut args = raw.args.clone();
+                    args.extend(level.args.clone().unwrap_or_default());
+                    let template = level.description.as_deref().unwrap_or(&base);
+                    let text = render_template(template, &args);
+                    (!text.is_empty()).then_some(BossSkillLevel {
+                        level: level.display_level,
+                        text,
+                    })
+                })
+                .collect();
+            let ultimate = raw.display_slot == 1;
+            let kind = if ultimate {
+                ULTIMATE
+            } else if raw.cd > 0.0 || raw.init_cd > 0.0 {
+                ACTIVE
+            } else {
+                PASSIVE
+            };
+            skills.push(BossSkill {
+                slot: if ultimate {
+                    "Ultimate".into()
+                } else {
+                    format!("Skill {}", raw.display_slot)
+                },
+                name,
+                kind: kind.into(),
+                cooldown_s: (raw.cd > 0.0).then_some(raw.cd),
+                initial_cooldown_s: (raw.init_cd > 0.0).then_some(raw.init_cd),
+                text,
+                levels,
+                source: YAPHALLA_SOURCE.into(),
+            });
+        }
+        if !skills.is_empty() {
+            return Ok(skills);
+        }
+    }
+    Err("no skills on the Yaphalla boss page".into())
+}
+
+/// The page data of a Next.js page: every `self.__next_f.push([1,"…"])`
+/// string, decoded and joined.
+fn next_data(html: &str) -> String {
+    const OPEN: &str = "self.__next_f.push([1,\"";
+    let bytes = html.as_bytes();
+    let mut data = String::new();
+    let mut from = 0;
+    while let Some(at) = html[from..].find(OPEN).map(|i| i + from) {
+        // The string literal starts at its opening quote.
+        let start = at + OPEN.len() - 1;
+        let mut end = start + 1;
+        while end < bytes.len() && bytes[end] != b'"' {
+            end += if bytes[end] == b'\\' { 2 } else { 1 };
+        }
+        if let Some(literal) = html.get(start..(end + 1).min(html.len())) {
+            if let Ok(piece) = serde_json::from_str::<String>(literal) {
+                data.push_str(&piece);
+            }
+        }
+        from = end + 1;
+    }
+    data
+}
+
+/// A skill text with its template filled in: `{SArg0}` is the number,
+/// `{SArg0%}` the number times 100 with `%`, `<ATK>` before it adds
+/// " ATK", and `[tag]…[/]` markup is dropped. Text with Chinese characters
+/// (translator notes in the source) becomes empty.
+fn render_template(template: &str, args: &std::collections::HashMap<String, f64>) -> String {
+    let mut out = String::new();
+    let mut rest = template;
+    let mut atk = false;
+    while let Some(c) = rest.chars().next() {
+        if let Some(tail) = rest.strip_prefix("<ATK>") {
+            atk = true;
+            rest = tail;
+        } else if c == '{' && rest.contains('}') {
+            let end = rest.find('}').unwrap_or(rest.len() - 1);
+            let inner = &rest[1..end];
+            let (key, percent) = inner
+                .strip_suffix('%')
+                .map_or((inner, false), |key| (key, true));
+            if let Some(value) = args.get(key) {
+                out.push_str(&number(if percent { value * 100.0 } else { *value }));
+                if percent {
+                    out.push('%');
+                    if atk {
+                        out.push_str(" ATK");
+                    }
+                }
+            }
+            atk = false;
+            rest = &rest[end + 1..];
+        } else if c == '[' {
+            let markup = rest.find(']').filter(|end| {
+                let tag = &rest[1..*end];
+                let tag = tag.strip_prefix('/').unwrap_or(tag);
+                tag.chars().all(|t| t.is_ascii_alphanumeric())
+            });
+            if let Some(end) = markup {
+                rest = &rest[end + 1..];
+            } else {
+                out.push(c);
+                rest = &rest[1..];
+            }
+        } else {
+            out.push(c);
+            rest = &rest[c.len_utf8()..];
+        }
+    }
+    let text = out.trim().to_owned();
+    if has_cjk(&text) {
+        String::new()
+    } else {
+        text
+    }
+}
+
+/// 150 → "150", 3.5 → "3.5" (at most two decimals).
+fn number(value: f64) -> String {
+    let text = format!("{value:.2}");
+    text.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
+
+fn has_cjk(text: &str) -> bool {
+    text.chars()
+        .any(|c| matches!(c, '\u{3000}'..='\u{9FFF}' | '\u{FF00}'..='\u{FFEF}'))
+}
+
+/// Gives every boss the skills of gacha.gg, or else Yaphalla's: `gacha` by
+/// boss name, `yaphalla` by Yaphalla's name. Empty lists change nothing.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn attach_skills(
+    bosses: &mut [Boss],
+    gacha: &[(String, Vec<BossSkill>)],
+    yaphalla: &[(String, Vec<BossSkill>)],
+) {
+    for boss in bosses {
+        let find = |list: &[(String, Vec<BossSkill>)]| {
+            list.iter()
+                .find(|(name, skills)| same_boss(name, &boss.name) && !skills.is_empty())
+                .map(|(_, skills)| skills.clone())
+        };
+        if let Some(skills) = find(gacha).or_else(|| find(yaphalla)) {
+            boss.skills = skills;
+        }
+    }
+}
+
+/// Percent-encodes a boss name for a Yaphalla page address.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn url_name(name: &str) -> String {
+    let mut out = String::new();
+    for byte in name.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
 }
 
 /// `"King Croaker"` → `"king-croaker"`.
@@ -454,6 +762,7 @@ mod tests {
                 banner: None,
                 head: Some("comp/bosses/glyphshade.png".into()),
                 source: YAPHALLA_SOURCE.into(),
+                skills: Vec::new(),
             }
         );
         // Merging again changes nothing.
@@ -475,5 +784,128 @@ mod tests {
     fn slugs_are_lowercase_words_joined_by_dashes() {
         assert_eq!(slug("King Croaker"), "king-croaker");
         assert_eq!(slug("  Smokey & Meerky "), "smokey-meerky");
+    }
+
+    const GACHA_SKILLS: &str = include_str!("../../tests/fixtures/gacha-boss-skills.html");
+    const YAPHALLA_PAGE: &str = include_str!("../../tests/fixtures/yaphalla-boss-page.html");
+
+    #[test]
+    fn gacha_gg_gives_the_hell_skills_of_a_boss() {
+        let found = parse_gacha_skills(GACHA_SKILLS);
+        // Snow Stomper has no list: left out.
+        assert_eq!(found.len(), 1);
+        let (name, skills) = &found[0];
+        assert_eq!(name, "King Croaker");
+        assert_eq!(skills.len(), 2);
+        assert_eq!(skills[0].name, "Magic Bubble");
+        assert_eq!(skills[0].kind, PASSIVE);
+        assert_eq!(skills[0].cooldown_s, None);
+        assert_eq!(skills[1].name, "Water Bomb");
+        assert_eq!(skills[1].kind, ACTIVE);
+        assert_eq!(skills[1].cooldown_s, Some(12.0));
+        assert_eq!(
+            skills[1].text,
+            "Deals 220% ATK damage to King Croaker's foes."
+        );
+        assert_eq!(skills[1].source, GACHA);
+    }
+
+    #[test]
+    fn yaphalla_pages_give_filled_in_skills() {
+        let skills = parse_yaphalla_skills(YAPHALLA_PAGE).unwrap();
+        let names: Vec<&str> = skills.iter().map(|s| s.name.as_str()).collect();
+        // The skill with a Chinese name is dropped.
+        assert_eq!(
+            names,
+            [
+                "Fury Storm",
+                "Thalassa's Dance",
+                "Colossal Dread",
+                "Energy Barrier"
+            ]
+        );
+        assert_eq!(skills[0].slot, "Ultimate");
+        assert_eq!(skills[0].kind, ULTIMATE);
+        assert_eq!(
+            skills[0].text,
+            "Deals 150% ATK damage and stuns for 2s, shielded."
+        );
+        assert_eq!(skills[1].slot, "Skill 2");
+        assert_eq!(skills[1].kind, PASSIVE);
+        assert_eq!(skills[1].text, "After 90s she returns.");
+        assert_eq!(
+            skills[1].levels,
+            [BossSkillLevel {
+                level: 2,
+                text: "After 25s she returns.".into()
+            }]
+        );
+        assert_eq!(skills[2].kind, ACTIVE);
+        assert_eq!(skills[2].cooldown_s, Some(12.0));
+        assert_eq!(skills[2].initial_cooldown_s, Some(4.0));
+        assert_eq!(skills[2].source, YAPHALLA_SOURCE);
+        // A Chinese note: the name stays, the text is empty.
+        assert_eq!(skills[3].text, "");
+        assert!(parse_yaphalla_skills("<html></html>").is_err());
+    }
+
+    #[test]
+    fn gacha_gg_skills_win_over_yaphalla() {
+        let gacha = parse_gacha_skills(GACHA_SKILLS);
+        let yaphalla = vec![
+            (
+                "King Croaker".to_owned(),
+                parse_yaphalla_skills(YAPHALLA_PAGE).unwrap(),
+            ),
+            (
+                "Thalassa".to_owned(),
+                parse_yaphalla_skills(YAPHALLA_PAGE).unwrap(),
+            ),
+        ];
+        let mut bosses = vec![
+            Boss {
+                name: "King Croaker".into(),
+                ..Boss::default()
+            },
+            Boss {
+                name: "Thalassa".into(),
+                ..Boss::default()
+            },
+            Boss {
+                name: "Skyclops".into(),
+                ..Boss::default()
+            },
+        ];
+        attach_skills(&mut bosses, &gacha, &yaphalla);
+        assert_eq!(bosses[0].skills[0].source, GACHA);
+        assert_eq!(bosses[1].skills[0].source, YAPHALLA_SOURCE);
+        assert!(bosses[2].skills.is_empty());
+    }
+
+    #[test]
+    fn old_files_without_skills_still_read_and_new_ones_stay_readable() {
+        let boss: Boss = serde_json::from_str(r#"{"key":"novik","name":"Novik"}"#).unwrap();
+        assert!(boss.skills.is_empty());
+        // No empty list is written, so old readers see the old shape.
+        assert!(!serde_json::to_string(&boss).unwrap().contains("skills"));
+        let boss = Boss {
+            skills: parse_gacha_skills(GACHA_SKILLS).remove(0).1,
+            ..boss
+        };
+        let back: Boss = serde_json::from_str(&serde_json::to_string(&boss).unwrap()).unwrap();
+        assert_eq!(back, boss);
+    }
+
+    #[test]
+    fn boss_names_are_percent_encoded_for_addresses() {
+        assert_eq!(url_name("King Croaker"), "King%20Croaker");
+        assert_eq!(url_name("Azkarion'Sol"), "Azkarion%27Sol");
+    }
+
+    #[test]
+    fn numbers_lose_trailing_zeros() {
+        assert_eq!(number(150.0), "150");
+        assert_eq!(number(3.5), "3.5");
+        assert_eq!(number(1.15 * 100.0), "115");
     }
 }

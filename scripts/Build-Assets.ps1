@@ -66,12 +66,15 @@ if ($withSkills -lt 120) { throw "Only $withSkills heroes have skills in data/he
 
 # Dream Realm bosses from gacha.gg (written permission) plus those only
 # Yaphalla lists (maintainer's exception), see THIRD_PARTY.md:
-# data/bosses.json with names, groups and source, pictures in comp/bosses/.
+# data/bosses.json with names, groups, source and skills (gacha.gg Hell skills,
+# else Yaphalla's), pictures in comp/bosses/.
 cargo run --release --locked --example fetch-bosses -- $Destination
 if ($LASTEXITCODE -ne 0) { throw 'fetch-bosses failed.' }
 $bosses = Get-Content -LiteralPath (Join-Path $Destination 'data/bosses.json') -Raw | ConvertFrom-Json
 $bossCount = @($bosses.bosses).Count
 if ($bossCount -lt 8) { throw "Only $bossCount bosses in data/bosses.json (at least 8 expected)." }
+$bossesWithSkills = @($bosses.bosses | Where-Object { @($_.skills).Count -gt 0 }).Count
+if ($bossesWithSkills -lt 20) { throw "Only $bossesWithSkills bosses have skills in data/bosses.json (at least 20 expected)." }
 
 # Every picture must be a real image (PNG or WebP), never an HTML error page.
 # The bytes stay as downloaded: many portraits are WebP although they are

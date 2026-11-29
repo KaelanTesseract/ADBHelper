@@ -17,7 +17,10 @@
 #[path = "../src/comp/bosses.rs"]
 mod bosses;
 
-use bosses::{merge_yaphalla, parse_bosses_page, parse_yaphalla_bosses, Boss, BossFile, GACHA};
+use bosses::{
+    attach_skills, merge_yaphalla, parse_bosses_page, parse_gacha_skills, parse_yaphalla_bosses,
+    parse_yaphalla_skills, url_name, Boss, BossFile, GACHA,
+};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
@@ -68,7 +71,9 @@ fn run() -> Result<(), String> {
             .read_to_string()
             .map_err(|e| format!("{page}: {e}"))
     };
-    let page = parse_bosses_page(&read_page(PAGE)?)?;
+    let gacha_html = read_page(PAGE)?;
+    let page = parse_bosses_page(&gacha_html)?;
+    let gacha_skills = parse_gacha_skills(&gacha_html);
     let yaphalla = parse_yaphalla_bosses(&read_page(YAPHALLA_PAGE)?)?;
 
     let folder = out.join("comp/bosses");
@@ -140,6 +145,7 @@ fn run() -> Result<(), String> {
             banner,
             head,
             source: GACHA.into(),
+            skills: Vec::new(),
         });
     }
     let gacha_count = file.bosses.len();
@@ -156,6 +162,31 @@ fn run() -> Result<(), String> {
             boss.group,
             if boss.head.is_some() { "hex" } else { "-" }
         );
+    }
+    // Skills: gacha.gg (Hell) where it lists them, else the Yaphalla boss
+    // page. A page that fails costs only that boss its skills.
+    let mut yaphalla_skills = Vec::new();
+    for entry in &yaphalla {
+        let has_gacha = gacha_skills
+            .iter()
+            .any(|(name, skills)| bosses::same_boss(name, &entry.name) && !skills.is_empty());
+        if has_gacha {
+            continue;
+        }
+        std::thread::sleep(DELAY);
+        let address = format!("{YAPHALLA_PAGE}/{}", url_name(&entry.name));
+        match read_page(&address).and_then(|html| parse_yaphalla_skills(&html)) {
+            Ok(skills) => yaphalla_skills.push((entry.name.clone(), skills)),
+            Err(error) => eprintln!("{}: no skills ({error})", entry.name),
+        }
+    }
+    attach_skills(&mut file.bosses, &gacha_skills, &yaphalla_skills);
+    for boss in &file.bosses {
+        let source = boss
+            .skills
+            .first()
+            .map_or("-", |skill| skill.source.as_str());
+        println!("{}: {} skills ({source})", boss.name, boss.skills.len());
     }
     let target = out.join(bosses::FILE);
     let json = serde_json::to_vec_pretty(&file).map_err(|e| e.to_string())?;
