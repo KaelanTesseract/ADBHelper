@@ -24,7 +24,9 @@ ADBHelper runs AFK Journey actions on an Android device or emulator through ADB.
 - **Automatic navigation:** open supported game modes from the current game menu.
 - **Team selection:** use your current team or suggested formations for supported PvE actions.
 - **Progress tracking:** view attempts, clears, wins, collections, and daily Sweeps separately.
-- **Native Windows app:** one EXE with embedded recognition templates and no console window. Interface available in English and German.
+- **Hero Box:** see all your heroes with ascension and EX weapon level and share them as a picture.
+- **Comp Builder:** plan arena and Dream Realm teams on the board and share them as a picture.
+- **Native Windows app:** installer with all recognition templates and pictures, no console window. Interface available in English and German.
 
 ## Get started
 
@@ -121,7 +123,7 @@ Pictures of artifacts and units come with ADBHelper. Phantimals and a few summon
 
 ## Fishing
 
-Start **Fishing** anywhere in the game world. ADBHelper opens the world map, goes through every unlocked tab in the map strip (locked maps are skipped), zooms out and looks for fishing spots view by view. It walks to each spot that still has attempts, casts, taps the bite when the pointer reaches the middle of the timing bar, and holds the line during the pull. It stops by itself when no spot has attempts left. If you start at a spot or with the fishing screen open, that spot is fished first. A spot where nothing bites for a long time is left after a while; if a spot cannot be reached, the rest of that map is skipped for this run. Fishing is still a preview and asks for confirmation before it starts.
+Start **Fishing** anywhere in the game world, also in your Homestead. ADBHelper opens the world map, goes through every unlocked tab in the map strip (locked maps are skipped), zooms out and looks for fishing spots view by view. It walks to each spot that still has attempts, casts, taps the bite when the pointer reaches the middle of the timing bar, and holds the line during the pull. It stops by itself when no spot has attempts left. If you start at a spot or with the fishing screen open, that spot is fished first. A spot where nothing bites for a long time is left after a while; if a spot cannot be reached, the rest of that map is skipped for this run. Fishing is still a preview and asks for confirmation before it starts.
 
 ## Settings
 
@@ -129,7 +131,7 @@ Start **Fishing** anywhere in the game world. ADBHelper opens the world map, goe
 | --- | --- |
 | **Action gear** | PvE teams and attempts, manual-team skipping, Legend Trial towers, Dura Sweep preference, and PvP options, depending on the action. |
 | **Daily gear** | Included actions, execution order, and diamond-hourglass limits. |
-| **Settings page** | Device connection, ADB path, interface language, and app updates. |
+| **Settings page** | Device connection, ADB path, interface language, log files, hero database, and app updates. |
 
 English is the default interface language. Select **Settings → Language → Deutsch** for German. Action settings, the language choice and the Daily routine are saved between launches. Action controls are read-only while a run is active.
 
@@ -149,7 +151,7 @@ All interface texts live in [`locales/en.ftl`](locales/en.ftl) and [`locales/de.
 
 ## Updates
 
-ADBHelper checks for updates at startup and every **six hours**, including while minimized. **Settings → App updates** can check right away. A **green update icon beside Settings** opens the new release's patch notes. Choose **Download and install** to download, verify, replace, and restart the app. An installed copy also shows the new version under **Windows Settings → Apps**. Older standalone copies keep updating the same way until they switch to the installer. Every release is signed with the maintainer's [minisign](https://jedisct1.github.io/minisign/) key, and the app installs an update only when its signature matches the public key in [`minisign.pub`](minisign.pub) and the offered version. To check a manual download: `minisign -Vm ADBHelper-Setup-x64.exe -p minisign.pub`.
+ADBHelper checks for updates at startup and every **six hours**, including while minimized. **Settings → App updates** can check right away. A **green update icon beside Settings** opens the new release's patch notes. Choose **Download and install** to download, verify, replace, and restart the app. An installed copy also shows the new version under **Windows Settings → Apps**. Each update also brings the matching signed picture package (`ADBHelper-Assets.tar`) with hero portraits, symbols and Comp Builder pictures; ADBHelper does not load pictures from other websites. Older standalone copies keep updating the same way until they switch to the installer. Every release is signed with the maintainer's [minisign](https://jedisct1.github.io/minisign/) key, and the app installs an update only when its signature matches the public key in [`minisign.pub`](minisign.pub) and the offered version. To check a manual download: `minisign -Vm ADBHelper-Setup-x64.exe -p minisign.pub`.
 
 Updates need write access to the EXE's folder. No GitHub login is required.
 
