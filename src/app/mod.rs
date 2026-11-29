@@ -213,6 +213,8 @@ pub struct PlayerApp {
     hero_db_folder_error: Option<String>,
     hero_box: hero_box::HeroBox,
     comp_builder: comp_builder::CompBuilder,
+    /// `assets::generation()` the pages last read their pictures at.
+    assets_seen: u64,
     scan_exports: Vec<(StageAction, std::path::PathBuf)>,
     active_action: Option<StageAction>,
     battle_options: [ActionBattleOptions; 6],
@@ -317,6 +319,7 @@ impl PlayerApp {
             hero_db_folder_error: None,
             hero_box: hero_box::HeroBox::default(),
             comp_builder: comp_builder::CompBuilder::default(),
+            assets_seen: crate::assets::generation(),
             scan_exports: Vec::new(),
             active_action: None,
             battle_options: [ActionBattleOptions::default(); 6],
@@ -384,6 +387,18 @@ impl PlayerApp {
         });
         design_system::apply_theme(&context.egui_ctx);
         app
+    }
+
+    /// Pictures and data of the package were unpacked while the app runs (the
+    /// download after an update starts later than the pages): the pages read
+    /// them again. Their own state, such as the comps, stays.
+    fn reload_after_new_pictures(&mut self, context: &egui::Context) {
+        if crate::assets::changed_since(self.assets_seen) {
+            self.assets_seen = crate::assets::generation();
+            self.hero_box.reload();
+            self.comp_builder.reload_pictures();
+            context.request_repaint();
+        }
     }
 
     /// Writes `settings.json` when a setting changed since the last write; a
@@ -624,6 +639,7 @@ impl eframe::App for PlayerApp {
                 let context = ui.ctx().clone();
                 resize_at_edges(&context);
                 self.receive_events(&context);
+                self.reload_after_new_pictures(&context);
                 self.save_settings_if_changed();
                 if self.close_for_update {
                     context.send_viewport_cmd(egui::ViewportCommand::Close);

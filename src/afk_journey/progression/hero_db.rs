@@ -449,15 +449,15 @@ impl HeroDatabase {
     }
 
     /// [`Self::merge_web_skills`] with the file of the picture package, when
-    /// it is installed; read once per run.
+    /// it is installed. The parsed file is kept by its path and change time;
+    /// a missing or unreadable file is never kept, so pictures unpacked later
+    /// in the run are picked up by the next call.
     pub fn merge_bundled_skills(&mut self) {
-        static BUNDLED: std::sync::OnceLock<Option<WebSkills>> = std::sync::OnceLock::new();
-        let bundled = BUNDLED.get_or_init(|| {
-            let path = crate::assets::find(super::hero_skills_web::FILE)?;
-            serde_json::from_slice(&std::fs::read(path).ok()?).ok()
-        });
-        if let Some(web) = bundled {
-            self.merge_web_skills(web);
+        let Some(path) = crate::assets::find(super::hero_skills_web::FILE) else {
+            return;
+        };
+        if let Some(web) = bundled_skills(&path) {
+            self.merge_web_skills(&web);
         }
     }
 
@@ -608,10 +608,85 @@ impl HeroDatabase {
     }
 }
 
+/// The parsed skills file by its identity.
+type SkillsCache = Option<(std::path::PathBuf, Option<std::time::SystemTime>, WebSkills)>;
+
+static BUNDLED_SKILLS: std::sync::Mutex<SkillsCache> = std::sync::Mutex::new(None);
+
+/// The skills file at `path`, parsed again only when the path or the change
+/// time differ from the last parse. `None` (not kept) when it cannot be read;
+/// a file that exists but does not parse is reported once per change.
+fn bundled_skills(path: &std::path::Path) -> Option<WebSkills> {
+    let modified = std::fs::metadata(path).ok()?.modified().ok();
+    let mut cache = BUNDLED_SKILLS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((cached_path, cached_time, web)) = cache.as_ref() {
+        if cached_path == path && *cached_time == modified {
+            return Some(web.clone());
+        }
+    }
+    let bytes = std::fs::read(path).ok()?;
+    match serde_json::from_slice::<WebSkills>(&bytes) {
+        Ok(web) => {
+            *cache = Some((path.to_path_buf(), modified, web.clone()));
+            Some(web)
+        }
+        Err(error) => {
+            // Remember the broken state so the warning appears once, not per call.
+            let already = WARNED
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .replace((path.to_path_buf(), modified));
+            if already != Some((path.to_path_buf(), modified)) {
+                eprintln!("{} could not be read: {error}", path.display());
+            }
+            None
+        }
+    }
+}
+
+static WARNED: std::sync::Mutex<Option<(std::path::PathBuf, Option<std::time::SystemTime>)>> =
+    std::sync::Mutex::new(None);
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn temp_file(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("adbhelper-skills-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join(name)
+    }
+
+    #[test]
+    fn a_skills_file_that_appears_later_is_picked_up() {
+        let path = temp_file("late.json");
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(bundled_skills(&path), None);
+        std::fs::write(&path, br#"{"source":"gacha.gg"}"#).unwrap();
+        let web = bundled_skills(&path).expect("the file exists now");
+        assert_eq!(web.source, "gacha.gg");
+        assert_eq!(bundled_skills(&path), Some(web));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn an_unreadable_skills_file_is_not_kept() {
+        let path = temp_file("broken.json");
+        std::fs::write(&path, b"{ not json").unwrap();
+        assert_eq!(bundled_skills(&path), None);
+        assert_eq!(bundled_skills(&path), None);
+        std::fs::write(&path, br#"{"source":"fixed-after-break"}"#).unwrap();
+        let set = std::fs::File::options().write(true).open(&path).unwrap();
+        set.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5))
+            .unwrap();
+        drop(set);
+        assert_eq!(
+            bundled_skills(&path).map(|web| web.source),
+            Some("fixed-after-break".to_string())
+        );
+        let _ = std::fs::remove_file(&path);
+    }
 
     #[test]
     fn hero_ids_match_the_tracker() {

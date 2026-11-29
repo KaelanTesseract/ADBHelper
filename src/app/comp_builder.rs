@@ -1230,6 +1230,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn new_pictures_reload_the_lists_but_keep_the_comp() {
+        let mut builder = CompBuilder {
+            units_loaded: true,
+            bosses: Some(Vec::new()),
+            ..CompBuilder::default()
+        };
+        builder.comp.teams[0].name = "Mine".into();
+        builder.reload_pictures();
+        assert!(!builder.units_loaded);
+        assert!(builder.bosses.is_none());
+        assert!(builder.textures.is_empty());
+        assert_eq!(builder.comp.teams[0].name, "Mine");
+    }
+
+    #[test]
     fn three_columns_always_fit_with_their_minimums() {
         // Widths of the page at the smallest window up to large screens.
         for total in [860.0, 900.0, 1110.0, 1920.0, 2560.0] {

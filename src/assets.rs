@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -30,6 +31,25 @@ static UNPACK: Mutex<()> = Mutex::new(());
 /// The picture folders (`exe`, `data`) in lookup order, read once from their
 /// `assets.json`; cleared after a successful unpack.
 static FOLDER_ORDER: Mutex<Option<Vec<PathBuf>>> = Mutex::new(None);
+
+/// Counts the verified unpacks of this run. Pages and caches that read from the
+/// picture package remember the number they read at and read again when it
+/// changed, so an unpack right after the start is not missed.
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// The number of picture packages unpacked so far in this run.
+pub fn generation() -> u64 {
+    GENERATION.load(Ordering::Acquire)
+}
+
+fn bump_generation() {
+    GENERATION.fetch_add(1, Ordering::AcqRel);
+}
+
+/// Whether pictures were unpacked since `seen`, the number a page read at.
+pub fn changed_since(seen: u64) -> bool {
+    generation() != seen
+}
 
 #[derive(Deserialize)]
 struct Manifest {
@@ -115,6 +135,7 @@ pub fn unpack_verified(
         crate::updater::PUBLIC_KEY,
     )?;
     *FOLDER_ORDER.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    bump_generation();
     Ok(count)
 }
 
@@ -519,6 +540,15 @@ mod tests {
             ("./portraits/aliceth.png", ALICETH),
             ("./factions/wilder.png", WILDER),
         ])
+    }
+
+    #[test]
+    fn an_unpack_is_noticed_by_pages_that_read_earlier() {
+        let seen = generation();
+        assert!(!changed_since(seen) || generation() != seen);
+        bump_generation();
+        assert!(changed_since(seen));
+        assert!(!changed_since(generation()));
     }
 
     #[test]
