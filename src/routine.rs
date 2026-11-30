@@ -212,19 +212,62 @@ impl Default for Routine {
     }
 }
 
+/// Why a step of a routine ended without finishing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StepError {
+    /// Only this step failed. A Daily notes it and goes on with its next step.
+    Step(String),
+    /// Going on is pointless, so the whole run ends: Stop was pressed, the ADB
+    /// device stayed gone after the reconnect attempts, or the game could not
+    /// be restarted after the restart attempts.
+    Fatal(String),
+}
+
+/// What a routine did when it ran to its end.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RoutineOutcome {
+    pub total: u32,
+    /// Steps that failed, in order, with their error.
+    pub failed: Vec<(Action, String)>,
+}
+
 impl Routine {
+    /// Runs every step in order. A step that fails with [`StepError::Step`]
+    /// is noted; `after_failure` then gets the game back to a known screen
+    /// before the next step (it is told there is none after the last step).
+    /// The run ends early only when Stop is pressed, a step fails with
+    /// [`StepError::Fatal`], or `after_failure` fails: without a known screen
+    /// every later step would start from a guess.
     pub fn run(
         &self,
         cancelled: &std::sync::atomic::AtomicBool,
-        mut execute: impl FnMut(usize, Action) -> Result<u32, String>,
-    ) -> Result<u32, String> {
+        mut execute: impl FnMut(usize, Action) -> Result<u32, StepError>,
+        mut after_failure: impl FnMut(Action, &str, Option<Action>) -> Result<(), StepError>,
+    ) -> Result<RoutineOutcome, String> {
         self.validate()?;
-        let mut total = 0u32;
+        let mut outcome = RoutineOutcome::default();
         for (index, step) in self.steps.iter().copied().enumerate() {
             crate::afk_journey::vision::ensure_not_cancelled(cancelled)?;
-            total = total.saturating_add(execute(index, step)?);
+            let error = match execute(index, step) {
+                Ok(count) => {
+                    outcome.total = outcome.total.saturating_add(count);
+                    continue;
+                }
+                Err(StepError::Fatal(error)) => return Err(format!("{} · {error}", step.label())),
+                Err(StepError::Step(error)) => error,
+            };
+            if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err(format!("{} · {error}", step.label()));
+            }
+            let next = self.steps.get(index + 1).copied();
+            if let Err(StepError::Step(reason) | StepError::Fatal(reason)) =
+                after_failure(step, &error, next)
+            {
+                return Err(format!("{} · {error} · {reason}", step.label()));
+            }
+            outcome.failed.push((step, error));
         }
-        Ok(total)
+        Ok(outcome)
     }
     pub fn validate(&self) -> Result<(), String> {
         for (index, action) in self.steps.iter().enumerate() {
@@ -320,26 +363,146 @@ mod tests {
         assert!(routine.validate().is_err());
     }
 
+    fn three_steps() -> Routine {
+        Routine {
+            steps: vec![Action::AfkRewards, Action::CollectAffinity, Action::Arena],
+            ..Routine::default()
+        }
+    }
+
     #[test]
-    fn stop_or_a_step_error_prevents_later_actions() {
+    fn a_failed_step_is_noted_and_the_daily_goes_on_with_the_next_step() {
+        use std::sync::atomic::AtomicBool;
+        let mut seen = Vec::new();
+        let mut recovered = Vec::new();
+        let outcome = three_steps()
+            .run(
+                &AtomicBool::new(false),
+                |_, step| {
+                    seen.push(step);
+                    match step {
+                        Action::CollectAffinity => {
+                            Err(StepError::Step("Could not verify the hero profile".into()))
+                        }
+                        _ => Ok(2),
+                    }
+                },
+                |step, error, next| {
+                    recovered.push((step, error.to_owned(), next));
+                    Ok(())
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            seen,
+            [Action::AfkRewards, Action::CollectAffinity, Action::Arena]
+        );
+        assert_eq!(
+            recovered,
+            [(
+                Action::CollectAffinity,
+                "Could not verify the hero profile".to_owned(),
+                Some(Action::Arena)
+            )]
+        );
+        assert_eq!(outcome.total, 4);
+        assert_eq!(
+            outcome.failed,
+            [(
+                Action::CollectAffinity,
+                "Could not verify the hero profile".to_owned()
+            )]
+        );
+    }
+
+    #[test]
+    fn a_failed_last_step_is_listed_without_returning_to_the_main_screen() {
+        use std::sync::atomic::AtomicBool;
+        let mut nexts = Vec::new();
+        let outcome = three_steps()
+            .run(
+                &AtomicBool::new(false),
+                |_, step| match step {
+                    Action::Arena => Err(StepError::Step("no opponent".into())),
+                    _ => Ok(1),
+                },
+                |_, _, next| {
+                    nexts.push(next);
+                    Ok(())
+                },
+            )
+            .unwrap();
+        assert_eq!(nexts, [None]);
+        assert_eq!(outcome.failed, [(Action::Arena, "no opponent".to_owned())]);
+        assert_eq!(outcome.total, 2);
+    }
+
+    #[test]
+    fn stop_ends_the_daily_before_the_next_step() {
         use std::sync::atomic::{AtomicBool, Ordering};
         let cancelled = AtomicBool::new(false);
         let mut seen = Vec::new();
-        assert!(Routine::default()
-            .run(&cancelled, |_, step| {
-                seen.push(step);
-                cancelled.store(true, Ordering::Relaxed);
-                Ok(1)
-            })
+        // Stop pressed while a step runs: the step's own error is not a reason to go on.
+        assert!(three_steps()
+            .run(
+                &cancelled,
+                |_, step| {
+                    seen.push(step);
+                    cancelled.store(true, Ordering::Relaxed);
+                    Err(StepError::Step("Cancelled by user.".into()))
+                },
+                |_, _, _| panic!("Stop must not lead to the next step"),
+            )
             .is_err());
         assert_eq!(seen, [Action::AfkRewards]);
+        // Stop pressed after a step finished.
+        cancelled.store(false, Ordering::Relaxed);
         seen.clear();
-        assert!(Routine::default()
-            .run(&AtomicBool::new(false), |_, step| {
-                seen.push(step);
-                Err("device offline".into())
-            })
+        assert!(three_steps()
+            .run(
+                &cancelled,
+                |_, step| {
+                    seen.push(step);
+                    cancelled.store(true, Ordering::Relaxed);
+                    Ok(1)
+                },
+                |_, _, _| Ok(()),
+            )
             .is_err());
         assert_eq!(seen, [Action::AfkRewards]);
+    }
+
+    #[test]
+    fn a_fatal_error_or_a_lost_main_screen_ends_the_daily() {
+        use std::sync::atomic::AtomicBool;
+        let mut seen = Vec::new();
+        let error = three_steps()
+            .run(
+                &AtomicBool::new(false),
+                |_, step| {
+                    seen.push(step);
+                    Err(StepError::Fatal("ADB is still unavailable".into()))
+                },
+                |_, _, _| panic!("a fatal error must not lead to the next step"),
+            )
+            .unwrap_err();
+        assert_eq!(seen, [Action::AfkRewards]);
+        assert!(error.contains("ADB is still unavailable"), "{error}");
+        seen.clear();
+        let error = three_steps()
+            .run(
+                &AtomicBool::new(false),
+                |_, step| {
+                    seen.push(step);
+                    Err(StepError::Step("dialog changed".into()))
+                },
+                |_, _, _| Err(StepError::Step("Could not reach the main screen.".into())),
+            )
+            .unwrap_err();
+        assert_eq!(seen, [Action::AfkRewards]);
+        assert!(
+            error.contains("Could not reach the main screen."),
+            "{error}"
+        );
     }
 }

@@ -1,6 +1,8 @@
 //! Running actions on the device thread and reporting their progress.
 
 use super::*;
+use crate::afk_journey::error::ActionError;
+use crate::routine::{RoutineOutcome, StepError};
 
 impl PlayerApp {
     pub(super) fn run_device_action<F>(&mut self, label: &'static str, action: F)
@@ -109,40 +111,124 @@ impl PlayerApp {
                 diamond_hourglasses: settings.diamond_hourglasses,
                 emporium: settings.emporium,
             }
-            .run(&cancelled, |index, step| {
-                if action == StageAction::Daily {
-                    let _ = sender.send(Event::DailyStep(index));
-                }
-                run_step(
-                    &serial,
-                    step,
-                    action == StageAction::Daily,
-                    &settings,
-                    &mut progression,
-                    &cancelled,
-                    &sender,
-                )
-                .map_err(|error| format!("{} · {error}", step.label()))
-            });
-            let message = match &result {
-                Ok(_) => tr!("app-run-label-finished", label = action.label()),
-                Err(error) => {
+            .run(
+                &cancelled,
+                |index, step| {
+                    if action == StageAction::Daily {
+                        let _ = sender.send(Event::DailyStep(index));
+                    }
+                    run_step(
+                        &serial,
+                        step,
+                        action == StageAction::Daily,
+                        &settings,
+                        &mut progression,
+                        &cancelled,
+                        &sender,
+                    )
+                },
+                |step, error, next| {
+                    after_failed_step(&serial, step, error, next, &cancelled, &sender)
+                },
+            )
+            .and_then(|outcome| failed_steps(action, &outcome));
+            let (message, error) = match result {
+                Ok(None) => (tr!("app-run-label-finished", label = action.label()), None),
+                // A Daily with failed steps shows its summary where errors appear.
+                Ok(Some(summary)) => (summary.clone(), Some(summary)),
+                Err(error) => (
                     tr!(
                         "app-run-label-stopped-error",
                         label = action.label(),
                         error = error
-                    )
-                }
+                    ),
+                    Some(error),
+                ),
             };
             let _ = sender.send(Event::Log(message));
-            let error = if cancelled.load(Ordering::Relaxed) {
-                None
-            } else {
-                result.err()
-            };
+            let error = error.filter(|_| !cancelled.load(Ordering::Relaxed));
             let _ = sender.send(Event::StagesFinished(action, error));
             let _ = sender.send(Event::Busy(false));
         });
+    }
+}
+
+/// The summary of a run that was not stopped early: `None` when every step
+/// finished, the failed steps for a Daily. A single action that failed is
+/// still reported as stopped with its error.
+fn failed_steps(action: StageAction, outcome: &RoutineOutcome) -> Result<Option<String>, String> {
+    match outcome.failed.as_slice() {
+        [] => Ok(None),
+        [(step, error)] if action != StageAction::Daily => {
+            Err(format!("{} · {error}", step.label()))
+        }
+        failed => Ok(Some(tr!(
+            "app-run-label-finished-failed-steps",
+            label = action.label(),
+            steps = failed
+                .iter()
+                .map(|(step, _)| step.label())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))),
+    }
+}
+
+/// Logs a failed Daily step and returns the game to the main screen before
+/// the next step. Failing to get there ends the Daily (see `Routine::run`).
+fn after_failed_step(
+    serial: &str,
+    step: StageAction,
+    error: &str,
+    next: Option<StageAction>,
+    cancelled: &AtomicBool,
+    sender: &Sender<Event>,
+) -> Result<(), StepError> {
+    let Some(next) = next else {
+        let _ = sender.send(Event::Log(tr!(
+            "app-run-step-failed",
+            step = step.label(),
+            error = error
+        )));
+        return Ok(());
+    };
+    let _ = sender.send(Event::Log(tr!(
+        "app-run-step-failed-continuing",
+        step = step.label(),
+        error = error,
+        next = next.label()
+    )));
+    crate::afk_journey::recovery::run(
+        serial,
+        cancelled,
+        |_, _| {
+            crate::afk_journey::afk_stages::return_to_main_screen(
+                serial,
+                cancelled,
+                &mut |message| {
+                    let _ = sender.send(Event::Log(message));
+                },
+            )
+            .map(|()| 0)
+        },
+        |message| {
+            let _ = sender.send(Event::RecoveryStatus(message));
+        },
+        |event| {
+            let _ = sender.send(Event::Activity(event));
+        },
+    )
+    .map(|_| ())
+    .map_err(step_error)
+}
+
+/// Only Stop and a recovery that gave up end a Daily; every other error ends
+/// just the step that raised it.
+fn step_error(error: ActionError) -> StepError {
+    if error.ends_the_run() {
+        StepError::Fatal(error.into())
+    } else {
+        StepError::Step(error.into())
     }
 }
 
@@ -154,12 +240,12 @@ pub(super) fn run_step(
     progression: &mut progression::RunState,
     cancelled: &AtomicBool,
     sender: &Sender<Event>,
-) -> Result<u32, String> {
+) -> Result<u32, StepError> {
     let mode = settings.mode(action).ok_or_else(|| {
-        tr!(
+        StepError::Step(tr!(
             "app-run-select-stages-or-towers-for-label",
             label = action.label()
-        )
+        ))
     })?;
     let mut log = |message| {
         let _ = sender.send(Event::Log(message));
@@ -184,7 +270,7 @@ pub(super) fn run_step(
                 let _ = sender.send(Event::ScanExport(action, path));
             },
         )
-        .map_err(String::from);
+        .map_err(step_error);
     }
     let mut collection = crate::afk_journey::daily::Cursor::default();
     let mut extras = crate::afk_journey::daily_extras::Cursor::default();
@@ -327,5 +413,52 @@ pub(super) fn run_step(
             let _ = sender.send(Event::Activity(event));
         },
     )
-    .map_err(String::from)
+    .map_err(step_error)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_daily_lists_its_failed_steps_and_a_single_action_still_stops() {
+        let mut outcome = RoutineOutcome::default();
+        assert_eq!(failed_steps(StageAction::Daily, &outcome), Ok(None));
+        outcome.failed = vec![
+            (StageAction::CollectAffinity, "Could not verify".into()),
+            (StageAction::Arena, "no opponent".into()),
+        ];
+        let summary = failed_steps(StageAction::Daily, &outcome).unwrap().unwrap();
+        assert!(
+            summary.contains(StageAction::CollectAffinity.label()),
+            "{summary}"
+        );
+        assert!(summary.contains(StageAction::Arena.label()), "{summary}");
+        outcome.failed.truncate(1);
+        assert_eq!(
+            failed_steps(StageAction::CollectAffinity, &outcome),
+            Err(format!(
+                "{} · Could not verify",
+                StageAction::CollectAffinity.label()
+            ))
+        );
+    }
+
+    #[test]
+    fn only_stop_and_a_failed_recovery_are_fatal_for_a_daily() {
+        assert!(matches!(
+            step_error(ActionError::Cancelled),
+            StepError::Fatal(_)
+        ));
+        assert!(matches!(
+            step_error(ActionError::Unrecoverable(
+                "ADB is still unavailable".into()
+            )),
+            StepError::Fatal(_)
+        ));
+        assert_eq!(
+            step_error("Could not verify the hero profile".into()),
+            StepError::Step("Could not verify the hero profile".into())
+        );
+    }
 }

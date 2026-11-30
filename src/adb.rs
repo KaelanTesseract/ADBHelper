@@ -369,8 +369,16 @@ pub fn shell(serial: &str, args: &[&str]) -> Result<Output, AdbError> {
     run(&command_args)
 }
 
+/// How often a command is tried while Android's system services are starting.
+const SERVICE_START_ATTEMPTS: u32 = 15;
+
 pub fn installed_packages(serial: &str) -> Result<Vec<String>, AdbError> {
-    let output = shell(serial, &["pm", "list", "packages"])?;
+    // Right after the emulator booted, the package service may not exist yet.
+    // About half a minute is enough for Android to finish starting it.
+    let output = while_services_start(
+        || shell(serial, &["pm", "list", "packages"]),
+        |_| std::thread::sleep(std::time::Duration::from_secs(2)),
+    )?;
     let stdout = String::from_utf8(output.stdout)
         .map_err(|error| AdbError::InvalidOutput(error.to_string()))?;
     Ok(stdout
@@ -458,6 +466,34 @@ pub enum GameState {
     Launcher,
 }
 
+/// Android answers "cmd: Can't find service: package" (or activity, input)
+/// while its system services are still starting after the emulator booted.
+/// The same command works a few seconds later, so this is a hiccup like a
+/// lost connection, not a broken device.
+pub fn is_service_starting(error: &str) -> bool {
+    error.to_ascii_lowercase().contains("can't find service")
+}
+
+/// Runs `call` again, after `wait`, while Android reports that a system
+/// service is still starting. Every other result is returned unchanged.
+fn while_services_start<T>(
+    mut call: impl FnMut() -> Result<T, AdbError>,
+    mut wait: impl FnMut(u32),
+) -> Result<T, AdbError> {
+    let mut attempt = 1;
+    loop {
+        match call() {
+            Err(AdbError::Failed(message))
+                if is_service_starting(&message) && attempt < SERVICE_START_ATTEMPTS =>
+            {
+                wait(attempt);
+                attempt += 1;
+            }
+            result => return result,
+        }
+    }
+}
+
 /// Only transport failures are retried. Permission/configuration failures and
 /// action-specific recognition errors are not treated as game crashes.
 pub fn is_transport_error(error: &str) -> bool {
@@ -478,6 +514,7 @@ pub fn is_transport_error(error: &str) -> bool {
     .iter()
     .any(|part| message.contains(part))
         || (message.contains("device '") && message.contains("' not found"))
+        || is_service_starting(&message)
 }
 
 fn component_package(value: &str) -> Option<String> {
@@ -703,6 +740,49 @@ fn run(args: &[&str]) -> Result<Output, AdbError> {
 #[cfg(test)]
 mod process_tests {
     use super::*;
+
+    #[test]
+    fn commands_wait_while_android_services_start_after_a_boot() {
+        assert!(is_service_starting("cmd: Can't find service: package"));
+        assert!(!is_service_starting("error: device offline"));
+        let mut calls = 0;
+        let mut waits = Vec::new();
+        let packages = while_services_start(
+            || {
+                calls += 1;
+                if calls < 3 {
+                    Err(AdbError::Failed("cmd: Can't find service: package".into()))
+                } else {
+                    Ok("package:com.farlightgames.igame.gp")
+                }
+            },
+            |attempt| waits.push(attempt),
+        );
+        assert_eq!(packages.unwrap(), "package:com.farlightgames.igame.gp");
+        assert_eq!(waits, [1, 2]);
+        // The wait is bounded: a service that never starts ends with its error.
+        calls = 0;
+        let never = while_services_start(
+            || -> Result<(), AdbError> {
+                calls += 1;
+                Err(AdbError::Failed("cmd: Can't find service: package".into()))
+            },
+            |_| {},
+        );
+        assert!(matches!(never, Err(AdbError::Failed(_))));
+        assert_eq!(calls, SERVICE_START_ATTEMPTS);
+        // Other failures are not retried.
+        calls = 0;
+        let denied = while_services_start(
+            || -> Result<(), AdbError> {
+                calls += 1;
+                Err(AdbError::Failed("permission denied".into()))
+            },
+            |_| {},
+        );
+        assert!(denied.is_err());
+        assert_eq!(calls, 1);
+    }
     #[test]
     fn transport_failures_and_foreground_records_are_unambiguous() {
         for value in [
@@ -711,6 +791,7 @@ mod process_tests {
             "error: device '127.0.0.1:7555' not found",
             "ADB command failed: adb.exe: device '127.0.0.1:7555' not found",
             "error: connection reset by peer",
+            "ADB command failed: cmd: Can't find service: package",
         ] {
             assert!(is_transport_error(value), "{value}");
         }

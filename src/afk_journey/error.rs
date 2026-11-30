@@ -15,6 +15,10 @@ pub enum ActionError {
     BattleResultTimeout,
     /// The game's Android process ended while an action was running.
     GameCrashed,
+    /// Recovery gave up: the ADB device stayed unavailable after the
+    /// reconnect attempts, or the game could not be restarted after the
+    /// restart attempts. Later steps of a Daily would fail the same way.
+    Unrecoverable(String),
     /// Any other failure, already phrased for the user.
     Message(String),
 }
@@ -25,13 +29,19 @@ impl ActionError {
         matches!(self, Self::Message(message) if crate::adb::is_transport_error(message))
     }
 
+    /// Continuing with another action is pointless: Stop was pressed, or
+    /// recovery could not bring back the device or the game.
+    pub fn ends_the_run(&self) -> bool {
+        matches!(self, Self::Cancelled | Self::Unrecoverable(_))
+    }
+
     /// The text shown to the user, in the selected language.
     pub fn as_text(&self) -> &str {
         match self {
             Self::Cancelled => tr!("error-cancelled-by-user"),
             Self::BattleResultTimeout => tr!("error-no-battle-result-appeared-before-the"),
             Self::GameCrashed => tr!("error-afk-journey-exited-unexpectedly"),
-            Self::Message(message) => message,
+            Self::Message(message) | Self::Unrecoverable(message) => message,
         }
     }
 }
@@ -94,5 +104,18 @@ mod tests {
         assert!(!ActionError::from("Template not found").is_transport());
         assert!(!ActionError::GameCrashed.is_transport());
         assert!(!ActionError::Cancelled.is_transport());
+    }
+
+    #[test]
+    fn only_stop_and_failed_recovery_end_the_run() {
+        assert!(ActionError::Cancelled.ends_the_run());
+        assert!(ActionError::Unrecoverable("ADB is still unavailable".into()).ends_the_run());
+        assert_eq!(
+            ActionError::Unrecoverable("ADB is still unavailable".into()),
+            "ADB is still unavailable"
+        );
+        assert!(!ActionError::from("Could not verify the hero profile").ends_the_run());
+        assert!(!ActionError::GameCrashed.ends_the_run());
+        assert!(!ActionError::BattleResultTimeout.ends_the_run());
     }
 }

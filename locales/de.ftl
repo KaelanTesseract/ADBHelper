@@ -482,6 +482,9 @@ app-run-select-stages-or-towers-for-label = Wähle Stufen oder Türme für { $la
 app-run-label-started = { $label } gestartet.
 app-run-label-finished = { $label } abgeschlossen.
 app-run-label-stopped-error = { $label } beendet: { $error }
+app-run-step-failed-continuing = { $step } fehlgeschlagen: { $error } Zurück zum Hauptbildschirm, weiter mit { $next }.
+app-run-step-failed = { $step } fehlgeschlagen: { $error }
+app-run-label-finished-failed-steps = { $label } abgeschlossen. Fehlgeschlagene Schritte: { $steps }
 
 ## app-settings-page
 

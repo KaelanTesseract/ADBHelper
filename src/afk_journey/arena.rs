@@ -1142,7 +1142,7 @@ mod tests {
     #[test]
     #[ignore = "requires Supreme Arena Off Season; verifies Daily continuation and entry points, without battles or purchases"]
     fn connected_emulator_off_season_continues_daily() {
-        use crate::routine::{Action, Routine};
+        use crate::routine::{Action, Routine, StepError};
         let serial = std::env::var("ADBHELPER_TEST_SERIAL").expect("set serial");
         let cancelled = AtomicBool::new(false);
         assert!(supreme_off_season(&vision::screenshot(&serial).unwrap().0).unwrap());
@@ -1153,34 +1153,38 @@ mod tests {
         let mut seen = Vec::new();
         let mut events = Vec::new();
         let result = routine
-            .run(&cancelled, |_, action| {
-                seen.push(action);
-                if action == Action::SupremeArena {
-                    super::super::recovery::run(
-                        &serial,
-                        &cancelled,
-                        |_, report| {
-                            run(
-                                &serial,
-                                Settings::Supreme(SupremeSettings::default()),
-                                &cancelled,
-                                |m| println!("{m}"),
-                                report,
-                            )
-                        },
-                        |m| panic!("Off Season must not trigger recovery: {m}"),
-                        |e| events.push(e),
-                    )
-                    .map_err(String::from)
-                } else {
-                    // Confirm that Daily reaches its next step without claiming
-                    // anything on the user's account during this diagnostic.
-                    println!("Daily advanced to its next action (dry run).");
-                    Ok(42)
-                }
-            })
+            .run(
+                &cancelled,
+                |_, action| {
+                    seen.push(action);
+                    if action == Action::SupremeArena {
+                        super::super::recovery::run(
+                            &serial,
+                            &cancelled,
+                            |_, report| {
+                                run(
+                                    &serial,
+                                    Settings::Supreme(SupremeSettings::default()),
+                                    &cancelled,
+                                    |m| println!("{m}"),
+                                    report,
+                                )
+                            },
+                            |m| panic!("Off Season must not trigger recovery: {m}"),
+                            |e| events.push(e),
+                        )
+                        .map_err(|error| StepError::Step(error.into()))
+                    } else {
+                        // Confirm that Daily reaches its next step without claiming
+                        // anything on the user's account during this diagnostic.
+                        println!("Daily advanced to its next action (dry run).");
+                        Ok(42)
+                    }
+                },
+                |step, error, _| panic!("{step:?} failed: {error}"),
+            )
             .unwrap();
-        assert_eq!(result, 42);
+        assert_eq!(result.total, 42);
         assert_eq!(seen, [Action::SupremeArena, Action::AfkRewards]);
         assert!(!events.iter().any(|e| matches!(
             e,

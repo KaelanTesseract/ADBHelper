@@ -1362,6 +1362,18 @@ pub(super) fn navigate_to_current_overview(
     Err(tr!("afk-stages-could-not-reach-the-main-screen").into())
 }
 
+/// Brings the game back to the main screen after a Daily step failed on an
+/// unknown screen, so the next step starts from a known place. Uses the same
+/// navigation every step starts with (Back, dialogs, and a game restart if
+/// the main screen stays out of reach).
+pub fn return_to_main_screen(
+    serial: &str,
+    cancelled: &AtomicBool,
+    log: &mut impl FnMut(String),
+) -> Result<(), ActionError> {
+    navigate_to_current_overview(serial, cancelled, log).map(|_| ())
+}
+
 type GameScreen = (GrayImage, (u32, u32));
 
 trait AfkNavigator {

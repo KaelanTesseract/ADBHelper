@@ -279,11 +279,10 @@ fn connected_state(
             Err(error) => return Err(error),
         }
     }
-    Err(tr!(
+    Err(ActionError::Unrecoverable(tr!(
         "recovery-adb-is-still-unavailable-recovery-stopped",
         last_error = last_error
-    )
-    .into())
+    )))
 }
 
 fn ready_after_recovery(serial: &str) {
@@ -385,7 +384,9 @@ fn supervised_with_driver(
                 report(ActivityEvent::BattleFinished(mode, BattleOutcome::Unclear));
             }
             if transport_recoveries == MAX_TRANSPORT_RECOVERIES {
-                return Err(tr!("recovery-adb-kept-interrupting-the-action-recovery").into());
+                return Err(ActionError::Unrecoverable(
+                    tr!("recovery-adb-kept-interrupting-the-action-recovery").into(),
+                ));
             }
             transport_recoveries += 1;
             ready_after_recovery(serial);
@@ -415,7 +416,9 @@ fn supervised_with_driver(
         loop {
             vision::ensure_not_cancelled(cancelled)?;
             if restart_count == MAX_RESTARTS {
-                return Err(tr!("recovery-automatic-recovery-failed-after-three-game").into());
+                return Err(ActionError::Unrecoverable(
+                    tr!("recovery-automatic-recovery-failed-after-three-game").into(),
+                ));
             }
             restart_count += 1;
             if let Some(reason) = &restart_reason {
@@ -443,7 +446,10 @@ fn supervised_with_driver(
                     }
                 }
                 Err(ActionError::GameCrashed) => {}
-                Err(error) => return Err(error),
+                // A restart that fails outright (for example, AFK Journey is
+                // no longer installed) will fail the same way for every step.
+                Err(error) if error.ends_the_run() => return Err(error),
+                Err(error) => return Err(ActionError::Unrecoverable(error.into())),
             }
         }
     }
@@ -713,7 +719,8 @@ mod tests {
                 |_| {},
                 |_| {},
             );
-            assert!(result.is_err());
+            // Either way a Daily must not go on with its next step.
+            assert!(result.unwrap_err().ends_the_run());
             assert_eq!(restarts, if stop { 0 } else { MAX_RESTARTS });
             assert_eq!(calls, if stop { 1 } else { MAX_RESTARTS + 1 });
         }
@@ -787,7 +794,10 @@ mod tests {
         d.states = (0..MAX_CONNECTION_PROBES)
             .map(|_| Err("error: device offline".into()))
             .collect();
-        assert!(connected_state(&mut d, &cancelled, &mut |_| {}).is_err());
+        // A device that stays gone ends a Daily instead of failing every step.
+        assert!(connected_state(&mut d, &cancelled, &mut |_| {})
+            .unwrap_err()
+            .ends_the_run());
         assert_eq!(d.probes, MAX_CONNECTION_PROBES);
         assert_eq!(d.reconnects, 5);
         let mut d = driver(|| panic!("Stop prevents restart"));

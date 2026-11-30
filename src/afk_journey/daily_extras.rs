@@ -832,26 +832,31 @@ mod tests {
         let mut logs = Vec::new();
         let mut next_step = false;
         let collected = routine
-            .run(&cancelled, |_, action| {
-                if action == Action::StageRewards {
-                    next_step = true;
-                    return Ok(0);
-                }
-                run(
-                    &serial,
-                    GameMode::DiamondHourglasses,
-                    settings,
-                    &mut cursor,
-                    &cancelled,
-                    &mut |line| {
-                        println!("{line}");
-                        logs.push(line);
-                    },
-                    &mut |_| {},
-                )
-                .map_err(String::from)
-            })
-            .unwrap();
+            .run(
+                &cancelled,
+                |_, action| {
+                    if action == Action::StageRewards {
+                        next_step = true;
+                        return Ok(0);
+                    }
+                    run(
+                        &serial,
+                        GameMode::DiamondHourglasses,
+                        settings,
+                        &mut cursor,
+                        &cancelled,
+                        &mut |line| {
+                            println!("{line}");
+                            logs.push(line);
+                        },
+                        &mut |_| {},
+                    )
+                    .map_err(|error| crate::routine::StepError::Step(error.into()))
+                },
+                |step, error, _| panic!("{step:?} failed: {error}"),
+            )
+            .unwrap()
+            .total;
         assert!(logs
             .iter()
             .any(|line| line == "The daily hourglass count or diamond budget has been reached."));

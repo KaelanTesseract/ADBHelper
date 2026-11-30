@@ -170,6 +170,51 @@ fn model_view(screen: &Screen) -> bool {
         )
 }
 
+/// What the Affinity walk sees while it waits for a hero profile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AffinityScreen {
+    Profile,
+    /// The full-screen 3D model viewer ("Use one finger to rotate and two
+    /// fingers to zoom.") that a tap on the hero opens.
+    ModelView,
+    Other,
+}
+
+fn affinity_screen(screen: &Screen) -> AffinityScreen {
+    // The viewer comes first: while it is open, nothing on the profile works.
+    if model_view(screen) {
+        AffinityScreen::ModelView
+    } else if hero_profile(screen) {
+        AffinityScreen::Profile
+    } else {
+        AffinityScreen::Other
+    }
+}
+
+/// How often "next hero" is tried again after it opened the model viewer.
+const NEXT_HERO_RETRIES: u32 = 1;
+
+/// A tap meant for the next-hero arrow can reach the hero model instead, for
+/// example while the profile is still sliding in. That opens the 3D viewer.
+/// Only then is Back pressed and the hero tried again, once; on any other
+/// screen the step ends with its error.
+fn retry_next_hero(seen: AffinityScreen, retries: u32) -> bool {
+    seen == AffinityScreen::ModelView && retries < NEXT_HERO_RETRIES
+}
+
+/// Closes the 3D model viewer with its back button, or Android Back if the
+/// button is not found. Does nothing on any other screen.
+fn leave_model_view(driver: &Driver<'_>, screen: &Screen) -> Result<bool, ActionError> {
+    if affinity_screen(screen) != AffinityScreen::ModelView {
+        return Ok(false);
+    }
+    match screen.template("back.png", 20..190, 1720..1880, 0.88)? {
+        Some(back) => driver.tap(screen, back)?,
+        None => driver.back()?,
+    }
+    Ok(true)
+}
+
 #[derive(Clone)]
 pub(super) struct HeroNameplate {
     outline: Vec<u8>,
@@ -247,10 +292,7 @@ fn interact_for_affinity(
     if !model_view(&current) {
         return Ok(current);
     }
-    let back = current
-        .template("back.png", 20..190, 1720..1880, 0.88)?
-        .ok_or_else(interaction_error)?;
-    driver.tap(&current, back)?;
+    leave_model_view(driver, &current)?;
     // Back closes the verified model view and returns to the underlying profile.
     // Its controls are sufficient to confirm this transition during animations.
     driver
@@ -363,10 +405,40 @@ fn collect_affinity_profiles(
             return Ok(());
         }
         let previous = HeroNameplate::read(&detail).unwrap_or(hero);
-        driver.tap(&detail, NEXT_HERO)?;
-        (detail, hero) = wait_for_affinity_profile(driver, Some(&previous))?;
+        (detail, hero) = next_affinity_hero(driver, detail, &previous)?;
     }
     Err(tr!("hall-the-hero-list-did-not-reach").into())
+}
+
+/// Taps the next-hero arrow and waits for the following profile. If the tap
+/// opened the 3D model viewer instead, it is closed with Back and the next
+/// hero is tried once more.
+fn next_affinity_hero(
+    driver: &Driver<'_>,
+    mut detail: Screen,
+    previous: &HeroNameplate,
+) -> Result<(Screen, HeroNameplate), ActionError> {
+    let mut retries = 0;
+    loop {
+        driver.tap(&detail, NEXT_HERO)?;
+        let error = match wait_for_affinity_profile(driver, Some(previous)) {
+            Ok(found) => return Ok(found),
+            Err(error) => error,
+        };
+        let screen = driver.read()?;
+        if !retry_next_hero(affinity_screen(&screen), retries)
+            || !leave_model_view(driver, &screen)?
+        {
+            return Err(error);
+        }
+        retries += 1;
+        let (profile, hero) = wait_for_affinity_profile(driver, None)?;
+        // The arrow may have worked before the viewer opened on the new hero.
+        if !previous.matches(&hero) {
+            return Ok((profile, hero));
+        }
+        detail = profile;
+    }
 }
 
 fn level_up_hall(screen: &Screen) -> bool {
@@ -740,6 +812,59 @@ mod tests {
     use super::super::captured;
     use super::*;
 
+    fn text_screen(lines: &[(&str, f32, f32)]) -> Screen {
+        Screen {
+            gray: GrayImage::from_pixel(BASE_RESOLUTION.0, BASE_RESOLUTION.1, Luma([0])),
+            color: image::RgbImage::new(BASE_RESOLUTION.0, BASE_RESOLUTION.1),
+            lines: lines
+                .iter()
+                .map(|&(text, x, y)| ocr::TextLine {
+                    text: text.into(),
+                    x,
+                    y,
+                    width: 400.0,
+                    height: 40.0,
+                })
+                .collect(),
+            size: BASE_RESOLUTION,
+        }
+    }
+
+    #[test]
+    fn the_3d_model_viewer_is_told_apart_from_the_hero_profile() {
+        let viewer = text_screen(&[
+            ("Use one finger to rotate and two", 280.0, 1760.0),
+            ("fingers to zoom.", 380.0, 1810.0),
+        ]);
+        assert_eq!(affinity_screen(&viewer), AffinityScreen::ModelView);
+        let profile = text_screen(&[
+            ("Affinity", 700.0, 90.0),
+            ("Season Level", 600.0, 1410.0),
+            ("Level Up", 450.0, 1750.0),
+        ]);
+        assert_eq!(affinity_screen(&profile), AffinityScreen::Profile);
+        // The caption wins: the viewer is left with Back before anything else.
+        let both = text_screen(&[
+            ("Affinity", 700.0, 90.0),
+            ("Season Level", 600.0, 1410.0),
+            ("Use one finger to rotate and two", 280.0, 1760.0),
+        ]);
+        assert_eq!(affinity_screen(&both), AffinityScreen::ModelView);
+        assert_eq!(affinity_screen(&text_screen(&[])), AffinityScreen::Other);
+    }
+
+    #[test]
+    fn a_missing_next_hero_is_retried_once_and_only_from_the_viewer() {
+        assert!(retry_next_hero(AffinityScreen::ModelView, 0));
+        assert!(!retry_next_hero(
+            AffinityScreen::ModelView,
+            NEXT_HERO_RETRIES
+        ));
+        // An unknown screen is not guessed at; the step ends with its error.
+        assert!(!retry_next_hero(AffinityScreen::Other, 0));
+        assert!(!retry_next_hero(AffinityScreen::Profile, 0));
+    }
+
     #[test]
     #[ignore = "checks the highlighted Season Equipment tiles in emulator captures"]
     fn captured_highlighted_equipment_overview() {
@@ -946,10 +1071,12 @@ mod tests {
         let sinbad = captured("affinity_fix_sinbad_detail");
         assert_eq!(hero_name(&sinbad).as_deref(), Some("sinbad"));
         assert!(!model_view(&sinbad));
+        assert_eq!(affinity_screen(&sinbad), AffinityScreen::Profile);
         assert!(hero_name(&captured("affinity_fix_sinbad_before")).is_none());
         for name in ["affinity_fix_center_one", "affinity_fix_center_two"] {
             let model = captured(name);
             assert!(model_view(&model), "{name}");
+            assert_eq!(affinity_screen(&model), AffinityScreen::ModelView, "{name}");
             assert!(hero_name(&model).is_none(), "{name}");
             assert!(
                 model
