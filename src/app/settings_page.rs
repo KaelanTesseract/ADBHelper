@@ -250,7 +250,11 @@ impl PlayerApp {
                     self.run_device_action(
                         tr!("app-settings-page-afk-journey-launched"),
                         |serial| {
-                            adb::launch_afk_journey(&serial).map_err(|error| error.to_string())
+                            adb::launch_afk_journey(
+                                &serial,
+                                &std::sync::atomic::AtomicBool::new(false),
+                            )
+                            .map_err(|error| error.to_string())
                         },
                     );
                 }
@@ -262,7 +266,8 @@ impl PlayerApp {
                     .clicked()
                 {
                     self.run_device_action(tr!("app-settings-page-afk-journey-closed"), |serial| {
-                        adb::stop_afk_journey(&serial).map_err(|error| error.to_string())
+                        adb::stop_afk_journey(&serial, &std::sync::atomic::AtomicBool::new(false))
+                            .map_err(|error| error.to_string())
                     });
                 }
                 if ui

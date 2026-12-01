@@ -1057,7 +1057,7 @@ pub fn run(
     ocr::recognize(&GrayImage::new(128, 64))?;
     let kind = settings.kind();
     progress(ActivityEvent::ModeOpening(kind.mode()));
-    adb::launch_afk_journey(serial).map_err(|e| e.to_string())?;
+    adb::launch_afk_journey(serial, cancelled)?;
     for _ in 0..3 {
         vision::settle_cancellable(cancelled)?;
     }
@@ -1879,7 +1879,7 @@ mod tests {
                 if calls > 1 {
                     assert_eq!(checkpoint.mode, Some(GameMode::Arena));
                 }
-                let package = adb::launch_afk_journey(&serial).map_err(|e| e.to_string())?;
+                let package = adb::launch_afk_journey(&serial, &cancelled)?;
                 report(ActivityEvent::ModeOpening(GameMode::Arena));
                 navigate(&serial, Kind::Arena, &cancelled, &mut |m| println!("{m}"))?;
                 report(ActivityEvent::ModeEntered(GameMode::Arena));

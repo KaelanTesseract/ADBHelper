@@ -138,15 +138,33 @@ impl Frame {
                 .is_some()
         {
             Some(Page::Friends)
-        } else if self
-            .line(50..390, 115..215, |value| value.contains("endsin"))
-            .is_some()
-            && (footer("noblepath") || footer("fabledroad"))
-        {
+        } else if self.pass_header() && (footer("noblepath") || footer("fabledroad")) {
             Some(Page::Pass)
         } else {
             None
         }
+    }
+
+    /// The top of a battle pass page. The OCR often misses the small
+    /// "Ends in" line over bright pass art, so the progress bar and the
+    /// level badge with the secret pass button count as well. None of these
+    /// depend on the pass name, which changes with every event pass.
+    fn pass_header(&self) -> bool {
+        let ends_in = self
+            .line(50..390, 115..215, |value| value.contains("endsin"))
+            .is_some();
+        let progress = self
+            .line(180..640, 280..380, |value| value.starts_with("progress"))
+            .is_some();
+        let level = self
+            .line(30..150, 340..430, |value| value == "level")
+            .is_some();
+        let secret_pass = self
+            .line(700..1060, 290..400, |value| {
+                value.starts_with("view") && (value.contains("secret") || value.contains("season"))
+            })
+            .is_some();
+        ends_in || progress || (level && secret_pass)
     }
 
     fn claim_button(&self, page: Page) -> Option<Point> {
@@ -453,6 +471,57 @@ impl Session<'_> {
 mod tests {
     use super::*;
 
+    fn text_frame(lines: &[(&str, f32, f32)]) -> Frame {
+        Frame {
+            gray: GrayImage::new(1080, 1920),
+            color: RgbImage::new(1080, 1920),
+            lines: lines
+                .iter()
+                .map(|&(text, x, y)| ocr::TextLine {
+                    text: text.into(),
+                    x: x - 50.0,
+                    y: y - 15.0,
+                    width: 100.0,
+                    height: 30.0,
+                })
+                .collect(),
+            size: (1080, 1920),
+        }
+    }
+
+    #[test]
+    fn a_pass_without_rewards_is_known_even_when_ends_in_is_not_read() {
+        let footer = [
+            ("Season Noble Path II", 365.0, 1846.0),
+            ("Fabled Road", 639.0, 1851.0),
+        ];
+        let with = |header: &[(&'static str, f32, f32)]| {
+            let mut lines = header.to_vec();
+            lines.extend(footer);
+            text_frame(&lines).page()
+        };
+        // What the OCR read on a fully claimed Fabled Road (Trek tab).
+        assert_eq!(
+            with(&[("Level", 88.0, 384.0), ("ViewSecret Trek", 887.0, 346.0)]),
+            Some(Page::Pass)
+        );
+        assert_eq!(
+            with(&[("Progress: 700/1000", 404.0, 333.0)]),
+            Some(Page::Pass)
+        );
+        assert_eq!(
+            with(&[("X Ends in 37d 5h", 170.0, 165.0)]),
+            Some(Page::Pass)
+        );
+        // A level badge alone is not a pass, and neither is a pass header
+        // without the pass tabs at the bottom.
+        assert_eq!(with(&[("Level", 88.0, 384.0)]), None);
+        assert_eq!(
+            text_frame(&[("Progress: 700/1000", 404.0, 333.0)]).page(),
+            None
+        );
+    }
+
     #[test]
     #[ignore = "requires Windows OCR and AFK Journey captures"]
     fn captured_fabled_road_quick_claim() {
@@ -503,6 +572,8 @@ mod tests {
         }
         assert!(load("pass").pass_reward_tab().unwrap().is_some());
         assert_eq!(load("passswipe").page(), Some(Page::Pass));
+        // Nothing left to claim, and the OCR missed "Ends in" over the art.
+        assert_eq!(load("passother").page(), Some(Page::Pass));
         assert!(load("passother").claim_button(Page::Pass).is_none());
         assert!(load("daily").milestone().is_none());
         assert_eq!(load("dailyreceipt").milestone(), Some((224, 175)));

@@ -114,7 +114,7 @@ pub fn run(
         .map_err(|error| error.to_string())?
         .join(format!("{millis}-{}", std::process::id()));
     let driver = Driver { serial, cancelled };
-    crate::adb::launch_afk_journey(serial).map_err(|error| error.to_string())?;
+    crate::adb::launch_afk_journey(serial, cancelled)?;
     report(ActivityEvent::ModeEntered(mode));
     let mut save = |name: &str, data: &Value| {
         let path = write_export(&folder, name, data)?;

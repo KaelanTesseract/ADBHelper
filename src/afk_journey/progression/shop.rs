@@ -348,6 +348,74 @@ fn confirming_purchase(screen: &Screen, store: Store, offer: &Offer) -> Option<P
     screen.point(520..930, 1050..1640, "confirm")
 }
 
+/// What to do about the "Confirm to use Diamonds?" prompt that the game
+/// shows about once a week before a purchase paid with diamonds.
+#[derive(Debug, PartialEq, Eq)]
+enum DiamondPrompt {
+    /// The prompt belongs to the planned purchase: confirm it here.
+    Confirm(Point),
+    /// The prompt names another charge, or this store does not pay with
+    /// diamonds: nothing is confirmed and the offer is skipped.
+    OtherCharge,
+}
+
+fn diamond_prompt_text(value: &str) -> bool {
+    value.contains("confirmtouse") || (value.contains("touse") && value.contains("diamond"))
+}
+
+/// Reads the prompt. `None` while it is not shown, or while its Confirm
+/// button is not found yet.
+fn diamond_prompt(
+    screen: &Screen,
+    store: Store,
+    offer: &Offer,
+) -> Result<Option<DiamondPrompt>, ActionError> {
+    let prompt: Vec<_> = screen
+        .lines
+        .iter()
+        .filter(|line| (300..1600).contains(&line.center().1))
+        .filter(|line| {
+            let key = ascii_key(&line.text);
+            diamond_prompt_text(&key) || key.contains("diamond")
+        })
+        .collect();
+    if !prompt
+        .iter()
+        .any(|line| diamond_prompt_text(&ascii_key(&line.text)))
+    {
+        return Ok(None);
+    }
+    // A number printed with the prompt must be the price that was read and
+    // checked against the budget; without a number the wallet check after
+    // the purchase still has to match that price.
+    let amounts: Vec<u32> = prompt
+        .iter()
+        .flat_map(|line| line.text.split(|c: char| !c.is_ascii_digit() && c != ','))
+        .filter_map(exact_amount)
+        .collect();
+    let other_amount = !amounts.is_empty() && !amounts.contains(&offer.price);
+    if store != Store::Guild || other_amount {
+        return Ok(Some(DiamondPrompt::OtherCharge));
+    }
+    if let Some(confirm) = screen.point(100..1000, 700..1700, "confirm") {
+        return Ok(Some(DiamondPrompt::Confirm(confirm)));
+    }
+    for template in ["navigation/confirm.png", "confirm_text.png"] {
+        if let Some(confirm) = screen.template(template, 0..1080, 768..1920, 0.8)? {
+            return Ok(Some(DiamondPrompt::Confirm(confirm)));
+        }
+    }
+    Ok(None)
+}
+
+/// How a purchase ended.
+enum Purchase {
+    /// Charged as planned; the store page is open again.
+    Charged(Screen),
+    /// Nothing was bought; the offer details are still open.
+    Skipped,
+}
+
 fn commit_purchase(
     driver: &Driver<'_>,
     detail: &Screen,
@@ -355,10 +423,11 @@ fn commit_purchase(
     slot: u32,
     offer: &Offer,
     progress: &mut Progress<'_>,
-) -> Result<Screen, ActionError> {
+) -> Result<Purchase, ActionError> {
     progress.state.pending = true;
     driver.tap(detail, offer.button)?;
     let mut confirmed_dialog = false;
+    let mut confirmed_diamonds = false;
     for _ in 0..12 {
         let current = driver.read()?;
         if let Some(close) = current.receipt_close() {
@@ -373,12 +442,33 @@ fn commit_purchase(
             progress.state.shop.slots.insert((store, slot));
             progress.completed();
             if selected(&current, store) {
-                return Ok(current);
+                return Ok(Purchase::Charged(current));
             }
             driver.back()?;
             return driver
                 .wait_for(|screen| selected(screen, store))?
+                .map(Purchase::Charged)
                 .ok_or_else(|| tr!("shop-could-not-return-to-the-shop").into());
+        }
+        if !confirmed_diamonds {
+            match diamond_prompt(&current, store, offer)? {
+                Some(DiamondPrompt::Confirm(confirm)) => {
+                    driver.tap(&current, confirm)?;
+                    confirmed_diamonds = true;
+                    continue;
+                }
+                Some(DiamondPrompt::OtherCharge) => {
+                    match current.point(100..1000, 700..1700, "cancel") {
+                        Some(cancel) => driver.tap(&current, cancel)?,
+                        None => driver.back()?,
+                    }
+                    // Nothing was confirmed, so nothing was bought.
+                    progress.state.pending = false;
+                    progress.state.shop.slots.insert((store, slot));
+                    return Ok(Purchase::Skipped);
+                }
+                None => {}
+            }
         }
         if !confirmed_dialog {
             if let Some(confirm) = confirming_purchase(&current, store, offer) {
@@ -456,12 +546,20 @@ pub(super) fn purchase(
             if let Some(detail) = detail {
                 if let Some(offer) = read_offer(&detail, store, settings.full_price_affinity)? {
                     if offer.fits_budget(remaining) {
-                        screen = commit_purchase(driver, &detail, store, x, &offer, progress)?;
-                        remaining -= offer.price;
-                        if store == Store::Guild || remaining == 0 {
-                            break;
+                        match commit_purchase(driver, &detail, store, x, &offer, progress)? {
+                            Purchase::Charged(current) => {
+                                screen = current;
+                                remaining -= offer.price;
+                                if store == Store::Guild || remaining == 0 {
+                                    break;
+                                }
+                                continue;
+                            }
+                            Purchase::Skipped => log(tr!(
+                                "shop-diamond-prompt-other-charge-skipped",
+                                price = offer.price
+                            )),
                         }
-                        continue;
                     }
                     if offer.product == Product::InviteLetter && offer.price > remaining {
                         (progress.report)(ActivityEvent::InviteLetterOverBudget {
@@ -735,6 +833,90 @@ pub(super) fn preview(
 mod tests {
     use super::super::captured;
     use super::*;
+
+    fn text_screen(lines: &[(&str, f32, f32)]) -> Screen {
+        Screen {
+            gray: GrayImage::from_pixel(1080, 1920, Luma([0])),
+            color: image::RgbImage::new(1080, 1920),
+            lines: lines
+                .iter()
+                .map(|&(text, x, y)| ocr::TextLine {
+                    text: text.into(),
+                    x: x - 150.0,
+                    y: y - 20.0,
+                    width: 300.0,
+                    height: 40.0,
+                })
+                .collect(),
+            size: (1080, 1920),
+        }
+    }
+
+    fn invite_letter(price: u32) -> Offer {
+        Offer {
+            product: Product::InviteLetter,
+            price,
+            balance: 5000,
+            button: (640, 1780),
+        }
+    }
+
+    #[test]
+    fn the_weekly_diamond_prompt_is_confirmed_only_for_the_planned_charge() {
+        let prompt = |lines: &[(&str, f32, f32)]| {
+            let mut all = vec![("Cancel", 330.0, 1150.0), ("Confirm", 750.0, 1150.0)];
+            all.extend_from_slice(lines);
+            text_screen(&all)
+        };
+        let plain = prompt(&[("Confirm to use Diamonds?", 540.0, 900.0)]);
+        assert_eq!(
+            diamond_prompt(&plain, Store::Guild, &invite_letter(120)).unwrap(),
+            Some(DiamondPrompt::Confirm((750, 1150)))
+        );
+        // OCR noise: missing and extra spaces.
+        let noisy = prompt(&[("Confirmto use Diamonds ?", 540.0, 900.0)]);
+        assert!(matches!(
+            diamond_prompt(&noisy, Store::Guild, &invite_letter(120)).unwrap(),
+            Some(DiamondPrompt::Confirm(_))
+        ));
+        let priced = prompt(&[("Confirm to use 120 Diamonds?", 540.0, 900.0)]);
+        assert!(matches!(
+            diamond_prompt(&priced, Store::Guild, &invite_letter(120)).unwrap(),
+            Some(DiamondPrompt::Confirm(_))
+        ));
+        // Another amount, or a store that does not pay with diamonds, is never confirmed.
+        assert_eq!(
+            diamond_prompt(&priced, Store::Guild, &invite_letter(100)).unwrap(),
+            Some(DiamondPrompt::OtherCharge)
+        );
+        assert_eq!(
+            diamond_prompt(&plain, Store::Friendship, &invite_letter(120)).unwrap(),
+            Some(DiamondPrompt::OtherCharge)
+        );
+        // Prices elsewhere on the dimmed offer do not count as the prompt's charge.
+        let behind = prompt(&[
+            ("Confirm to use Diamonds?", 540.0, 900.0),
+            ("1,000", 640.0, 1780.0),
+        ]);
+        assert!(matches!(
+            diamond_prompt(&behind, Store::Guild, &invite_letter(120)).unwrap(),
+            Some(DiamondPrompt::Confirm(_))
+        ));
+        // Other dialogs and screens are left to the existing purchase check.
+        let purchase = prompt(&[(
+            "Spend 120 Diamonds to purchase Invite Letter?",
+            540.0,
+            900.0,
+        )]);
+        assert_eq!(
+            diamond_prompt(&purchase, Store::Guild, &invite_letter(120)).unwrap(),
+            None
+        );
+        assert_eq!(
+            diamond_prompt(&text_screen(&[]), Store::Guild, &invite_letter(120)).unwrap(),
+            None
+        );
+    }
 
     #[test]
     fn purchases_require_an_exact_positive_charge_and_opt_in() {

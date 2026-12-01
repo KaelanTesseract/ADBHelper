@@ -327,7 +327,7 @@ pub fn run(
     if selection.selected().is_empty() {
         return Err(tr!("legend-trial-select-at-least-one-legend-trial-2").into());
     }
-    adb::launch_afk_journey(serial).map_err(|e| e.to_string())?;
+    adb::launch_afk_journey(serial, cancelled)?;
     for _ in 0..3 {
         vision::settle_cancellable(cancelled)?;
     }
@@ -814,7 +814,7 @@ mod tests {
                 &cancelled,
                 |checkpoint, report| {
                     calls += 1;
-                    let package = adb::launch_afk_journey(&serial).map_err(|e| e.to_string())?;
+                    let package = adb::launch_afk_journey(&serial, &cancelled)?;
                     navigate_to_select(&serial, &cancelled, &mut |line| println!("{line}"))?;
                     let (screen, _) = vision::screenshot(&serial)?;
                     let tower = match selected {

@@ -951,7 +951,7 @@ fn run_with_budget(
     vision::ensure_not_cancelled(cancelled)?;
     let mode = GameMode::DurasTrials;
     progress(ActivityEvent::ModeOpening(mode));
-    adb::launch_afk_journey(serial).map_err(|e| e.to_string())?;
+    adb::launch_afk_journey(serial, cancelled)?;
     for _ in 0..3 {
         vision::settle_cancellable(cancelled)?;
     }

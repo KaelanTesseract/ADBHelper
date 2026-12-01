@@ -201,8 +201,8 @@ fn restart(serial: &str, cancelled: &AtomicBool) -> Result<(), ActionError> {
         }
     });
     // Also clear a surviving background process when Android shows Home.
-    adb::stop_afk_journey(serial).map_err(|e| e.to_string())?;
-    adb::launch_afk_journey(serial).map_err(|e| e.to_string())?;
+    adb::stop_afk_journey(serial, cancelled)?;
+    adb::launch_afk_journey(serial, cancelled)?;
     // Give the newly launched game time to finish its loading/login animation.
     // No coordinates are sent during this wait. Stop remains responsive.
     for _ in 0..15 {

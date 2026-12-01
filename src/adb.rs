@@ -285,6 +285,8 @@ pub enum AdbError {
     NotInstalled(std::io::Error),
     Failed(String),
     InvalidOutput(String),
+    /// The user pressed Stop while a command was waiting.
+    Cancelled,
 }
 
 impl std::fmt::Display for AdbError {
@@ -300,6 +302,7 @@ impl std::fmt::Display for AdbError {
                 "adb-could-not-read-adb-output-message",
                 message = message
             )),
+            Self::Cancelled => formatter.write_str(tr!("error-cancelled-by-user")),
         }
     }
 }
@@ -371,13 +374,19 @@ pub fn shell(serial: &str, args: &[&str]) -> Result<Output, AdbError> {
 
 /// How often a command is tried while Android's system services are starting.
 const SERVICE_START_ATTEMPTS: u32 = 15;
+/// Pause between two of those attempts.
+const SERVICE_START_PAUSE: std::time::Duration = std::time::Duration::from_secs(2);
 
-pub fn installed_packages(serial: &str) -> Result<Vec<String>, AdbError> {
+pub fn installed_packages(
+    serial: &str,
+    cancelled: &std::sync::atomic::AtomicBool,
+) -> Result<Vec<String>, AdbError> {
     // Right after the emulator booted, the package service may not exist yet.
     // About half a minute is enough for Android to finish starting it.
+    // Stop ends the wait within a fraction of a second.
     let output = while_services_start(
         || shell(serial, &["pm", "list", "packages"]),
-        |_| std::thread::sleep(std::time::Duration::from_secs(2)),
+        |_| wait_unless_stopped(cancelled, SERVICE_START_PAUSE),
     )?;
     let stdout = String::from_utf8(output.stdout)
         .map_err(|error| AdbError::InvalidOutput(error.to_string()))?;
@@ -396,10 +405,13 @@ pub fn press_back(serial: &str) -> Result<(), AdbError> {
     shell(serial, &["input", "keyevent", "KEYCODE_BACK"]).map(|_| ())
 }
 
-pub fn launch_afk_journey(serial: &str) -> Result<String, AdbError> {
+pub fn launch_afk_journey(
+    serial: &str,
+    cancelled: &std::sync::atomic::AtomicBool,
+) -> Result<String, AdbError> {
     crate::afk_journey::recovery::check_process(serial)
         .map_err(|error| AdbError::Failed(error.to_string()))?;
-    let packages = installed_packages(serial)?;
+    let packages = installed_packages(serial, cancelled)?;
     let package = packages
         .iter()
         .find(|package| crate::afk_journey::is_supported_package(package))
@@ -419,10 +431,13 @@ pub fn launch_afk_journey(serial: &str) -> Result<String, AdbError> {
     Ok(package.clone())
 }
 
-pub fn stop_afk_journey(serial: &str) -> Result<String, AdbError> {
+pub fn stop_afk_journey(
+    serial: &str,
+    cancelled: &std::sync::atomic::AtomicBool,
+) -> Result<String, AdbError> {
     crate::afk_journey::recovery::check_process(serial)
         .map_err(|error| AdbError::Failed(error.to_string()))?;
-    let packages = installed_packages(serial)?;
+    let packages = installed_packages(serial, cancelled)?;
     let package = packages
         .iter()
         .find(|package| crate::afk_journey::is_supported_package(package))
@@ -476,9 +491,11 @@ pub fn is_service_starting(error: &str) -> bool {
 
 /// Runs `call` again, after `wait`, while Android reports that a system
 /// service is still starting. Every other result is returned unchanged.
+/// `wait` returns `false` when the user pressed Stop; the wait then ends with
+/// [`AdbError::Cancelled`] instead of the service error.
 fn while_services_start<T>(
     mut call: impl FnMut() -> Result<T, AdbError>,
-    mut wait: impl FnMut(u32),
+    mut wait: impl FnMut(u32) -> bool,
 ) -> Result<T, AdbError> {
     let mut attempt = 1;
     loop {
@@ -486,11 +503,34 @@ fn while_services_start<T>(
             Err(AdbError::Failed(message))
                 if is_service_starting(&message) && attempt < SERVICE_START_ATTEMPTS =>
             {
-                wait(attempt);
+                if !wait(attempt) {
+                    return Err(AdbError::Cancelled);
+                }
                 attempt += 1;
             }
             result => return result,
         }
+    }
+}
+
+/// Sleeps for `pause` in short slices. Returns `false` as soon as Stop is
+/// pressed, so a long wait never delays Stop by more than a slice.
+fn wait_unless_stopped(
+    cancelled: &std::sync::atomic::AtomicBool,
+    pause: std::time::Duration,
+) -> bool {
+    use std::sync::atomic::Ordering;
+    const SLICE: std::time::Duration = std::time::Duration::from_millis(100);
+    let deadline = std::time::Instant::now() + pause;
+    loop {
+        if cancelled.load(Ordering::Relaxed) {
+            return false;
+        }
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return true;
+        }
+        std::thread::sleep(left.min(SLICE));
     }
 }
 
@@ -756,7 +796,10 @@ mod process_tests {
                     Ok("package:com.farlightgames.igame.gp")
                 }
             },
-            |attempt| waits.push(attempt),
+            |attempt| {
+                waits.push(attempt);
+                true
+            },
         );
         assert_eq!(packages.unwrap(), "package:com.farlightgames.igame.gp");
         assert_eq!(waits, [1, 2]);
@@ -767,7 +810,7 @@ mod process_tests {
                 calls += 1;
                 Err(AdbError::Failed("cmd: Can't find service: package".into()))
             },
-            |_| {},
+            |_| true,
         );
         assert!(matches!(never, Err(AdbError::Failed(_))));
         assert_eq!(calls, SERVICE_START_ATTEMPTS);
@@ -778,10 +821,47 @@ mod process_tests {
                 calls += 1;
                 Err(AdbError::Failed("permission denied".into()))
             },
-            |_| {},
+            |_| true,
         );
         assert!(denied.is_err());
         assert_eq!(calls, 1);
+    }
+
+    #[test]
+    fn stop_ends_the_wait_for_android_services_with_the_stop_result() {
+        let mut calls = 0;
+        let stopped = while_services_start(
+            || -> Result<(), AdbError> {
+                calls += 1;
+                Err(AdbError::Failed("cmd: Can't find service: package".into()))
+            },
+            |_| false,
+        );
+        assert!(matches!(stopped, Err(AdbError::Cancelled)));
+        assert_eq!(calls, 1);
+        let action: crate::afk_journey::error::ActionError = AdbError::Cancelled.into();
+        assert_eq!(action, crate::afk_journey::error::ActionError::Cancelled);
+    }
+
+    #[test]
+    fn the_pause_between_service_attempts_notices_stop_within_a_second() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::{Duration, Instant};
+        assert!(wait_unless_stopped(
+            &AtomicBool::new(false),
+            Duration::from_millis(50)
+        ));
+        let cancelled = AtomicBool::new(false);
+        let started = Instant::now();
+        let finished = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(150));
+                cancelled.store(true, Ordering::Relaxed);
+            });
+            wait_unless_stopped(&cancelled, Duration::from_secs(30))
+        });
+        assert!(!finished);
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
     #[test]
     fn transport_failures_and_foreground_records_are_unambiguous() {

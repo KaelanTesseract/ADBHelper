@@ -6,6 +6,8 @@ use crate::afk_journey::{daily_extras::amount_with_thresholds, BASE_RESOLUTION};
 use image::{GrayImage, Luma};
 
 pub(super) const NEXT_HERO: Point = (995, 1090);
+/// The arrow on the left edge of the hero profile, mirrored to [`NEXT_HERO`].
+const PREVIOUS_HERO: Point = (85, 1090);
 
 fn hall(screen: &Screen) -> bool {
     screen
@@ -364,24 +366,77 @@ pub(super) fn affinity(
 ) -> Result<(), ActionError> {
     open_first_hero(driver, log)?;
     let (detail, hero) = wait_for_affinity_profile(driver, None)?;
-    collect_affinity_profiles(driver, progress, detail, hero)
+    collect_affinity_profiles(driver, progress, log, detail, hero)
+}
+
+/// Which way the Affinity walk moves through the hero list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Walk {
+    /// From the first hero with the next-hero arrow, the normal way.
+    Forward,
+    /// From the first hero with the previous-hero arrow, after the next-hero
+    /// arrow stopped working. The list wraps around, so this reaches every
+    /// hero the forward walk did not, from the end of the list backward.
+    Backward,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WalkStep {
+    Visit,
+    Finished,
+    /// A visited hero that cannot be the end of the list.
+    Lost,
+}
+
+/// Decides what to do with the hero that is shown now.
+fn walk_step(walk: Walk, visited: bool, first: bool) -> WalkStep {
+    match (walk, visited, first) {
+        (_, false, _) => WalkStep::Visit,
+        (Walk::Forward, true, true) | (Walk::Backward, true, _) => WalkStep::Finished,
+        (Walk::Forward, true, false) => WalkStep::Lost,
+    }
+}
+
+impl Walk {
+    fn arrow(self) -> Point {
+        match self {
+            Self::Forward => NEXT_HERO,
+            Self::Backward => PREVIOUS_HERO,
+        }
+    }
+
+    /// Chippy stands at the end of the list.
+    fn ends_at_chippy(self) -> bool {
+        self == Self::Forward
+    }
+
+    /// The way to go on after the arrow did not lead to another hero, even
+    /// after the retry in [`next_affinity_hero`]. Only a hero profile that
+    /// could not be verified falls back; Stop, a crash or a lost connection
+    /// are left to the run and its recovery.
+    fn after_arrow_failure(self, error: &ActionError) -> Option<Self> {
+        let screen_problem = matches!(error, ActionError::Message(_)) && !error.is_transport();
+        (self == Self::Forward && screen_problem).then_some(Self::Backward)
+    }
 }
 
 fn collect_affinity_profiles(
     driver: &Driver<'_>,
     progress: &mut Progress<'_>,
+    log: &mut impl FnMut(String),
     mut detail: Screen,
     mut hero: HeroNameplate,
 ) -> Result<(), ActionError> {
     progress.entered();
     let first = hero.clone();
     let mut visited: Vec<HeroNameplate> = Vec::new();
+    let mut walk = Walk::Forward;
     for _ in 0..175 {
-        if visited.iter().any(|visited| visited.matches(&hero)) {
-            if first.matches(&hero) {
-                return Ok(());
-            }
-            break;
+        let seen = visited.iter().any(|visited| visited.matches(&hero));
+        match walk_step(walk, seen, first.matches(&hero)) {
+            WalkStep::Visit => {}
+            WalkStep::Finished => return Ok(()),
+            WalkStep::Lost => break,
         }
         visited.push(hero.clone());
         if !progress
@@ -398,29 +453,67 @@ fn collect_affinity_profiles(
             )?;
             progress.completed();
         }
-        if detail
-            .template("dailies/resonating_hall/chippy.png", 15..590, 20..330, 0.88)?
-            .is_some()
+        if walk.ends_at_chippy()
+            && detail
+                .template("dailies/resonating_hall/chippy.png", 15..590, 20..330, 0.88)?
+                .is_some()
         {
             return Ok(());
         }
         let previous = HeroNameplate::read(&detail).unwrap_or(hero);
-        (detail, hero) = next_affinity_hero(driver, detail, &previous)?;
+        (detail, hero) = match next_affinity_hero(driver, detail, &previous, walk.arrow()) {
+            Ok(found) => found,
+            Err(error) => {
+                let Some(next) = walk.after_arrow_failure(&error) else {
+                    return Err(error);
+                };
+                log(tr!(
+                    "hall-affinity-continues-from-the-list",
+                    error = error.to_string()
+                ));
+                walk = next;
+                // Without the hero list there is no way on; the step ends here.
+                let (start, start_hero) = reopen_first_hero(driver, log)?;
+                next_affinity_hero(driver, start, &start_hero, walk.arrow())?
+            }
+        };
     }
     Err(tr!("hall-the-hero-list-did-not-reach").into())
 }
 
-/// Taps the next-hero arrow and waits for the following profile. If the tap
-/// opened the 3D model viewer instead, it is closed with Back and the next
-/// hero is tried once more.
+/// Leaves the model viewer or hero profile for the Resonating Hall's hero
+/// list and opens its first hero again.
+fn reopen_first_hero(
+    driver: &Driver<'_>,
+    log: &mut impl FnMut(String),
+) -> Result<(Screen, HeroNameplate), ActionError> {
+    let screen = driver.read()?;
+    let screen = if leave_model_view(driver, &screen)? {
+        driver.read()?
+    } else {
+        screen
+    };
+    if hero_profile(&screen) {
+        // Back on a profile returns to the list; `open_hall` finds the way
+        // from wherever the game is otherwise.
+        driver.back()?;
+    }
+    open_first_hero(driver, log)?;
+    wait_for_affinity_profile(driver, None)
+}
+
+/// Taps a hero arrow (`arrow`, next or previous) and waits for the following
+/// profile. If the tap opened the 3D model viewer instead, it is closed with
+/// Back and the arrow is tried once more.
 fn next_affinity_hero(
     driver: &Driver<'_>,
     mut detail: Screen,
     previous: &HeroNameplate,
+    arrow: Point,
 ) -> Result<(Screen, HeroNameplate), ActionError> {
     let mut retries = 0;
     loop {
-        driver.tap(&detail, NEXT_HERO)?;
+        driver.tap(&detail, arrow)?;
         let error = match wait_for_affinity_profile(driver, Some(previous)) {
             Ok(found) => return Ok(found),
             Err(error) => error,
@@ -866,6 +959,58 @@ mod tests {
     }
 
     #[test]
+    fn the_affinity_walk_ends_where_it_meets_heroes_it_already_visited() {
+        use WalkStep::{Finished, Lost, Visit};
+        // Forward: only the return to the first hero is the normal end.
+        assert_eq!(walk_step(Walk::Forward, false, false), Visit);
+        assert_eq!(walk_step(Walk::Forward, true, true), Finished);
+        assert_eq!(walk_step(Walk::Forward, true, false), Lost);
+        // Backward from the first hero: the first visited hero is where the
+        // forward walk stopped, so every hero in between has been seen.
+        assert_eq!(walk_step(Walk::Backward, false, false), Visit);
+        assert_eq!(walk_step(Walk::Backward, true, false), Finished);
+        assert_eq!(walk_step(Walk::Backward, true, true), Finished);
+        // Chippy closes the list only on the way forward; walking backward it
+        // is simply the last hero and the walk goes on.
+        assert!(Walk::Forward.ends_at_chippy());
+        assert!(!Walk::Backward.ends_at_chippy());
+        assert_eq!(Walk::Forward.arrow(), NEXT_HERO);
+        assert_eq!(Walk::Backward.arrow(), PREVIOUS_HERO);
+    }
+
+    #[test]
+    fn a_broken_next_arrow_falls_back_to_the_list_once() {
+        let profile = ActionError::from(tr!("hall-could-not-verify-the-hero-profile").to_owned());
+        assert_eq!(
+            Walk::Forward.after_arrow_failure(&profile),
+            Some(Walk::Backward)
+        );
+        // The way back is the fallback already: a second broken arrow ends the step.
+        assert_eq!(Walk::Backward.after_arrow_failure(&profile), None);
+        // Stop, a crash and a lost connection belong to the run and its recovery.
+        for error in [
+            ActionError::Cancelled,
+            ActionError::GameCrashed,
+            ActionError::Unrecoverable("adb".into()),
+            ActionError::from("ADB command failed: error: device offline"),
+        ] {
+            assert_eq!(Walk::Forward.after_arrow_failure(&error), None, "{error:?}");
+        }
+    }
+
+    #[test]
+    #[ignore = "requires Windows OCR and AFK Journey captures"]
+    fn captured_affinity_fallback_stops() {
+        // The fallback leaves a profile for the list and starts again there.
+        assert!(hall(&captured("hall")));
+        assert_eq!(
+            affinity_screen(&captured("affinity_roster_99_failure")),
+            AffinityScreen::Profile
+        );
+        assert!(!hall(&captured("affinity_roster_99_failure")));
+    }
+
+    #[test]
     #[ignore = "checks the highlighted Season Equipment tiles in emulator captures"]
     fn captured_highlighted_equipment_overview() {
         let mut overview = captured("equipment_new_reported");
@@ -1003,7 +1148,14 @@ mod tests {
                 }
             },
         };
-        collect_affinity_profiles(&driver, &mut progress, detail, hero).unwrap();
+        collect_affinity_profiles(
+            &driver,
+            &mut progress,
+            &mut |line| println!("{line}"),
+            detail,
+            hero,
+        )
+        .unwrap();
         let last = driver.read().unwrap();
         assert!(last
             .template("dailies/resonating_hall/chippy.png", 15..590, 20..330, 0.88)

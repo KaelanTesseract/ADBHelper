@@ -1331,8 +1331,8 @@ pub(super) fn navigate_to_current_overview(
         }
         if attempt == 20 {
             log(tr!("afk-stages-retrying-navigation-to-the-main-screen").into());
-            adb::stop_afk_journey(serial).map_err(|error| error.to_string())?;
-            adb::launch_afk_journey(serial).map_err(|error| error.to_string())?;
+            adb::stop_afk_journey(serial, cancelled)?;
+            adb::launch_afk_journey(serial, cancelled)?;
             for _ in 0..5 {
                 settle_cancellable(cancelled)?;
             }
@@ -1524,7 +1524,7 @@ pub(super) fn navigate_to_afk_stages(
     log: &mut impl FnMut(String),
 ) -> Result<GameScreen, ActionError> {
     ensure_not_cancelled(cancelled)?;
-    adb::launch_afk_journey(serial).map_err(|error| error.to_string())?;
+    adb::launch_afk_journey(serial, cancelled)?;
     for _ in 0..3 {
         settle_cancellable(cancelled)?;
     }

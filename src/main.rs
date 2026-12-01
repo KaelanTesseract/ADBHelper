@@ -114,7 +114,7 @@ fn main() -> ExitCode {
                 eprintln!("Usage: adbhelper afk-check <device-serial>");
                 return ExitCode::from(2);
             };
-            match adb::installed_packages(&serial) {
+            match adb::installed_packages(&serial, &std::sync::atomic::AtomicBool::new(false)) {
                 Ok(packages) => {
                     let found = packages
                         .iter()

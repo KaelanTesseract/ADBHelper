@@ -60,6 +60,16 @@ impl From<String> for ActionError {
     }
 }
 
+impl From<crate::adb::AdbError> for ActionError {
+    /// Stop during an ADB wait stays a Stop; every other ADB failure keeps its text.
+    fn from(error: crate::adb::AdbError) -> Self {
+        match error {
+            crate::adb::AdbError::Cancelled => Self::Cancelled,
+            other => Self::Message(other.to_string()),
+        }
+    }
+}
+
 impl From<&str> for ActionError {
     fn from(message: &str) -> Self {
         Self::Message(message.to_owned())
