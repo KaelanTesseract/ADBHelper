@@ -900,5 +900,6 @@ remote-indicator = Remote control on
 remote-bookmark-sync-note = The link contains the key to this PC. Bookmark sync (Chrome, iCloud) copies it to your other devices, too. If a phone is lost or the link was shared, generate a new code.
 remote-error-start = Remote control could not be started: { $error }
 remote-error-new-code = No new code could be saved, the old one stays valid: { $error }
-remote-new-code-done = New remote control code generated. Paired phones have to scan the new QR code.
+remote-new-code-done = Remote control: new code created. Pair your phones again.
 remote-worker-stopped = Remote control stopped unexpectedly. Switch it on again to restart it.
+remote-code-created = Remote control: code created. Scan the QR code in Settings to pair a phone.

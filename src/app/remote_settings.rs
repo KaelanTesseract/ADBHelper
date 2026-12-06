@@ -102,7 +102,12 @@ impl PlayerApp {
     /// there is none yet.
     pub(super) fn start_remote(&mut self, context: &egui::Context) {
         match secret_store::load_or_create() {
-            Ok(secret) => self.run_remote(secret, context),
+            Ok((secret, created)) => {
+                if created {
+                    self.log(tr!("remote-code-created"));
+                }
+                self.run_remote(secret, context);
+            }
             Err(error) => {
                 self.stop_remote();
                 self.log(tr!("remote-error-start", error = error.clone()));
@@ -299,8 +304,8 @@ mod tests {
     #[test]
     fn new_code_changes_mailbox_ids() {
         let store = MemoryStore::default();
-        let first = secret_store::load_or_create_in(&store).unwrap();
-        let again = secret_store::load_or_create_in(&store).unwrap();
+        let (first, _) = secret_store::load_or_create_in(&store).unwrap();
+        let (again, _) = secret_store::load_or_create_in(&store).unwrap();
         assert_eq!(
             again.to_b64(),
             first.to_b64(),

@@ -900,5 +900,6 @@ remote-indicator = Fernsteuerung an
 remote-bookmark-sync-note = Der Link enthält den Schlüssel zu diesem PC. Die Lesezeichen-Synchronisierung (Chrome, iCloud) kopiert ihn auch auf deine anderen Geräte. Wenn ein Handy verloren geht oder der Link geteilt wurde, erzeuge einen neuen Code.
 remote-error-start = Die Fernsteuerung konnte nicht gestartet werden: { $error }
 remote-error-new-code = Es konnte kein neuer Code gespeichert werden, der alte bleibt gültig: { $error }
-remote-new-code-done = Neuer Code für die Fernsteuerung erzeugt. Gekoppelte Handys müssen den neuen QR-Code scannen.
+remote-new-code-done = Fernsteuerung: neuer Code erzeugt. Kopple deine Handys neu.
 remote-worker-stopped = Die Fernsteuerung wurde unerwartet beendet. Schalte sie wieder ein, um sie neu zu starten.
+remote-code-created = Fernsteuerung: Code erzeugt. Scanne den QR-Code in den Einstellungen, um ein Handy zu koppeln.
