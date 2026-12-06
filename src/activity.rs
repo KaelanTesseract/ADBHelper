@@ -201,10 +201,18 @@ pub enum HourglassStop {
     FreeAvailable,
     Exhausted,
     LimitReached,
-    InsufficientDiamonds { price: u32, balance: u32 },
+    InsufficientDiamonds {
+        price: u32,
+        balance: u32,
+    },
     OfferUnreadable,
     BalanceUnreadable,
     OfferChanged,
+    /// The weekly diamond prompt named another amount than the planned
+    /// price. It was cancelled; nothing was bought.
+    DiamondPromptOtherCharge {
+        price: u32,
+    },
 }
 
 impl HourglassStop {
@@ -217,6 +225,9 @@ impl HourglassStop {
             Self::OfferUnreadable => tr!("activity-the-instant-afk-offer-could-not"),
             Self::BalanceUnreadable => tr!("activity-the-diamond-balance-could-not-be"),
             Self::OfferChanged => tr!("activity-the-instant-afk-offer-changed-during"),
+            Self::DiamondPromptOtherCharge { price } => {
+                return tr!("activity-diamond-prompt-other-charge", price = price)
+            }
             Self::InsufficientDiamonds { price, balance } => {
                 return tr!(
                     "activity-insufficient-diamonds-offer-price-balance-balance",

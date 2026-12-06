@@ -35,6 +35,7 @@ activity-the-instant-afk-offer-could-not = Das Instant-AFK-Angebot konnte auch b
 activity-the-diamond-balance-could-not-be = Der Diamantenbestand konnte auch beim zweiten Versuch nicht bestätigt werden.
 activity-the-instant-afk-offer-changed-during = Das Instant-AFK-Angebot hat sich während der Prüfung verändert.
 activity-insufficient-diamonds-offer-price-balance-balance = Zu wenige Diamanten. Preis { $price } · Bestand { $balance }.
+activity-diamond-prompt-other-charge = Das Spiel wollte eine Diamanten-Zahlung bestätigen lassen, die nicht zum geplanten Sanduhrpreis von { $price } passt. Sie wurde abgebrochen; nichts wurde gekauft.
 
 ## adb
 
@@ -59,6 +60,7 @@ afk-stages-no-battle-result-was-detected-after = Nach 100 Sekunden wurde kein Ka
 afk-stages-union-campaign-returned-to-the-floor = Union Campaign ist ohne bestätigtes Kampfergebnis zur Etage zurückgekehrt.
 afk-stages-a-confirmation-popup-appeared-after-battle = Nach dem Kampf ist ein Bestätigungsdialog erschienen. Prüfe die Spielverbindung und die aktuelle Ansicht.
 afk-stages-automatic-teams-exhausted-trying-manual-teams = Automatische Teams ausgeschöpft; manuelle Teams werden zuletzt versucht.
+afk-stages-no-further-team-could-be-opened = Kein weiteres vorgeschlagenes Team ließ sich öffnen ({ $error }). Diese Stufe endet wie nach dem letzten Team.
 afk-stages-this-is-not-an-afk-stages = Kein AFK-Stages-Modus
 afk-stages-retrying-navigation-to-the-main-screen = Navigation zur Hauptansicht wird nach einem Spielneustart erneut versucht.
 afk-stages-could-not-reach-the-main-screen = Die Hauptansicht konnte nicht erreicht werden. Bitte Spielverbindung prüfen.
@@ -112,6 +114,7 @@ daily-label-confirmed-collected = { $label } · { $confirmed } abgeholt.
 ## daily-extras
 
 daily-extras-the-hourglass-purchase-could-not-be = Der Sanduhrenkauf konnte nicht bestätigt werden. Prüfe Instant AFK vor einem erneuten Versuch.
+daily-extras-diamond-prompt-confirmed = Diamantenabfrage für den geplanten Sanduhrpreis von { $price } bestätigt.
 daily-extras-the-stage-reward-could-not-be = Die Stufenbelohnung konnte nicht bestätigt werden. Kein weiterer Abholversuch.
 daily-extras-an-interrupted-stage-reward-was-not = Eine unterbrochene Stufenbelohnung wurde nicht gezählt. Die übrigen kostenlosen Belohnungen werden geprüft.
 daily-extras-the-afk-stage-reward-page-could = Die AFK-Stufenbelohnungsseite konnte nicht bestätigt werden.
@@ -194,6 +197,8 @@ legend-trial-select-at-least-one-legend-trial-2 = Bitte mindestens einen Legend-
 legend-trial-label-is-closed-today-and-will = { $label } ist heute geschlossen und wird übersprungen.
 legend-trial-the-label-tower-is-unavailable = { $label }-Turm ist nicht verfügbar.
 legend-trial-label-has-no-further-floors-available = { $label }: Keine weitere Etage verfügbar.
+legend-trial-label-floors-cleared = { $label }: { $cleared } Etagen geschafft.
+legend-trial-label-no-team-cleared-the-next-floor = { $label }: Kein Team hat die nächste Etage geschafft. Dieser Turm endet nach { $cleared } geschafften Etagen.
 
 ## menu-rewards
 

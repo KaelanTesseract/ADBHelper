@@ -5,7 +5,7 @@ use crate::afk_journey::vision;
 use crate::{
     activity::ActivityEvent,
     afk_journey::{
-        daily_extras::{amount, exact_amount},
+        daily_extras::{amount, diamond_prompt_charge, exact_amount, DiamondCharge},
         ocr, phase_rewards,
     },
     routine::EmporiumSettings,
@@ -359,10 +359,6 @@ enum DiamondPrompt {
     OtherCharge,
 }
 
-fn diamond_prompt_text(value: &str) -> bool {
-    value.contains("confirmtouse") || (value.contains("touse") && value.contains("diamond"))
-}
-
 /// Reads the prompt. `None` while it is not shown, or while its Confirm
 /// button is not found yet.
 fn diamond_prompt(
@@ -370,30 +366,15 @@ fn diamond_prompt(
     store: Store,
     offer: &Offer,
 ) -> Result<Option<DiamondPrompt>, ActionError> {
-    let prompt: Vec<_> = screen
+    let texts = screen
         .lines
         .iter()
         .filter(|line| (300..1600).contains(&line.center().1))
-        .filter(|line| {
-            let key = ascii_key(&line.text);
-            diamond_prompt_text(&key) || key.contains("diamond")
-        })
-        .collect();
-    if !prompt
-        .iter()
-        .any(|line| diamond_prompt_text(&ascii_key(&line.text)))
-    {
+        .map(|line| line.text.as_str());
+    let Some(charge) = diamond_prompt_charge(texts, offer.price) else {
         return Ok(None);
-    }
-    // A number printed with the prompt must be the price that was read and
-    // checked against the budget; without a number the wallet check after
-    // the purchase still has to match that price.
-    let amounts: Vec<u32> = prompt
-        .iter()
-        .flat_map(|line| line.text.split(|c: char| !c.is_ascii_digit() && c != ','))
-        .filter_map(exact_amount)
-        .collect();
-    let other_amount = !amounts.is_empty() && !amounts.contains(&offer.price);
+    };
+    let other_amount = charge == DiamondCharge::Other;
     if store != Store::Guild || other_amount {
         return Ok(Some(DiamondPrompt::OtherCharge));
     }

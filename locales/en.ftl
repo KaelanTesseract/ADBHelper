@@ -35,6 +35,7 @@ activity-the-instant-afk-offer-could-not = The Instant AFK offer could not be ve
 activity-the-diamond-balance-could-not-be = The diamond balance could not be verified after retrying.
 activity-the-instant-afk-offer-changed-during = The Instant AFK offer changed during verification.
 activity-insufficient-diamonds-offer-price-balance-balance = Insufficient diamonds. Offer: { $price } · balance: { $balance }.
+activity-diamond-prompt-other-charge = The game asked to confirm a diamond charge that does not match the planned hourglass price of { $price }. It was cancelled; nothing was bought.
 
 ## adb
 
@@ -59,6 +60,7 @@ afk-stages-no-battle-result-was-detected-after = No battle result was detected a
 afk-stages-union-campaign-returned-to-the-floor = Union Campaign returned to the floor before a battle result was confirmed.
 afk-stages-a-confirmation-popup-appeared-after-battle = A confirmation popup appeared after battle. Check the game connection and screen.
 afk-stages-automatic-teams-exhausted-trying-manual-teams = Automatic teams exhausted. Trying manual teams.
+afk-stages-no-further-team-could-be-opened = No further suggested team could be opened ({ $error }). Ending this stage like an exhausted team list.
 afk-stages-this-is-not-an-afk-stages = This is not an AFK Stages mode
 afk-stages-retrying-navigation-to-the-main-screen = Retrying navigation to the main screen after a game restart.
 afk-stages-could-not-reach-the-main-screen = Could not reach the main screen. Check the game connection.
@@ -112,6 +114,7 @@ daily-label-confirmed-collected = { $label } · { $confirmed } collected.
 ## daily-extras
 
 daily-extras-the-hourglass-purchase-could-not-be = The hourglass purchase could not be verified. Check Instant AFK before retrying.
+daily-extras-diamond-prompt-confirmed = Confirmed the diamond prompt for the planned hourglass price of { $price }.
 daily-extras-the-stage-reward-could-not-be = The stage reward could not be confirmed. No further claim was attempted.
 daily-extras-an-interrupted-stage-reward-was-not = An interrupted stage reward was not counted. Checking the remaining free rewards.
 daily-extras-the-afk-stage-reward-page-could = The AFK stage reward page could not be verified.
@@ -194,6 +197,8 @@ legend-trial-select-at-least-one-legend-trial-2 = Select at least one Legend Tri
 legend-trial-label-is-closed-today-and-will = { $label } is closed today and will be skipped.
 legend-trial-the-label-tower-is-unavailable = The { $label } tower is unavailable.
 legend-trial-label-has-no-further-floors-available = { $label } has no further floors available.
+legend-trial-label-floors-cleared = { $label }: { $cleared } floors cleared.
+legend-trial-label-no-team-cleared-the-next-floor = { $label }: no team cleared the next floor. Ending this tower after { $cleared } cleared floors.
 
 ## menu-rewards
 

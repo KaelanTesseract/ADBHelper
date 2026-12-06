@@ -1,7 +1,7 @@
 //! Optional paid Instant AFK and the original stage-reward collection path.
 use super::{afk_stages as common, daily, ocr};
 use crate::afk_journey::error::ActionError;
-use crate::afk_journey::text_match::letters_key;
+use crate::afk_journey::text_match::{ascii_key, letters_key};
 use crate::afk_journey::vision;
 use crate::{
     activity::{ActivityEvent, GameMode, HourglassStop},
@@ -36,6 +36,82 @@ pub(super) fn exact_amount(value: &str) -> Option<u32> {
         return None;
     }
     value.replace(',', "").parse().ok()
+}
+
+/// Whose charge the "Confirm to use Diamonds?" prompt asks about. The game
+/// shows it about once a week before the first purchase paid with diamonds,
+/// in the Emporium as well as for Instant AFK hourglasses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum DiamondCharge {
+    /// No other amount is printed: the planned price, still to be verified
+    /// by the receipt after confirming.
+    Planned,
+    /// The prompt prints another amount. It is never confirmed.
+    Other,
+}
+
+fn diamond_prompt_text(key: &str) -> bool {
+    key.contains("confirmtouse") || (key.contains("touse") && key.contains("diamond"))
+}
+
+/// Reads the prompt from the OCR texts of the dialog area. `None` while the
+/// prompt is not shown.
+pub(super) fn diamond_prompt_charge<'a>(
+    texts: impl IntoIterator<Item = &'a str>,
+    price: u32,
+) -> Option<DiamondCharge> {
+    let prompt: Vec<&str> = texts
+        .into_iter()
+        .filter(|text| {
+            let key = ascii_key(text);
+            diamond_prompt_text(&key) || key.contains("diamond")
+        })
+        .collect();
+    if !prompt
+        .iter()
+        .any(|text| diamond_prompt_text(&ascii_key(text)))
+    {
+        return None;
+    }
+    // A number printed with the prompt must be the planned price; without a
+    // number the receipt after the purchase still has to match that price.
+    let amounts: Vec<u32> = prompt
+        .iter()
+        .flat_map(|text| text.split(|c: char| !c.is_ascii_digit() && c != ','))
+        .filter_map(exact_amount)
+        .collect();
+    if !amounts.is_empty() && !amounts.contains(&price) {
+        return Some(DiamondCharge::Other);
+    }
+    Some(DiamondCharge::Planned)
+}
+
+/// The dialog band where the prompt and its buttons appear, as in the shop.
+const PROMPT_ROWS: std::ops::Range<u32> = 300..1600;
+
+#[derive(Debug, PartialEq, Eq)]
+enum HourglassPrompt {
+    /// Confirm the planned hourglass price, at the read button if any.
+    Confirm(Option<vision::Point>),
+    /// Another amount: cancel, at the read button if any.
+    OtherCharge(Option<vision::Point>),
+}
+
+fn hourglass_diamond_prompt(lines: &[ocr::TextLine], price: u32) -> Option<HourglassPrompt> {
+    let band: Vec<_> = lines
+        .iter()
+        .filter(|line| PROMPT_ROWS.contains(&line.center().1))
+        .collect();
+    let charge = diamond_prompt_charge(band.iter().map(|line| line.text.as_str()), price)?;
+    let button = |name: &str| {
+        band.iter()
+            .find(|line| ascii_key(&line.text) == name)
+            .map(|line| line.center())
+    };
+    Some(match charge {
+        DiamondCharge::Planned => HourglassPrompt::Confirm(button("confirm")),
+        DiamondCharge::Other => HourglassPrompt::OtherCharge(button("cancel")),
+    })
 }
 
 pub(super) fn amount(screen: &GrayImage, rect: vision::Rect) -> Result<Option<u32>, ActionError> {
@@ -205,23 +281,76 @@ fn confirms_purchase(price: u32, status: PaidStatus) -> bool {
     }
 }
 
+/// The next offer after a verified purchase, and the screen size it was read at.
+type ConfirmedPurchase = (PaidStatus, vision::ScreenSize);
+
 fn finish_purchase(
     serial: &str,
     cursor: &mut Cursor,
     cancelled: &AtomicBool,
+    log: &mut impl FnMut(String),
     report: &mut dyn FnMut(ActivityEvent),
-) -> Result<(PaidStatus, (u32, u32)), ActionError> {
+) -> Result<Result<ConfirmedPurchase, HourglassStop>, ActionError> {
     let Some(Receipt::Purchase { price }) = cursor.pending else {
         return Err("No pending hourglass purchase.".into());
     };
-    let confirmed =
-        stable_paid_status(serial, cancelled, |status| confirms_purchase(price, status))?
-            .ok_or_else(|| tr!("daily-extras-the-hourglass-purchase-could-not-be").to_owned())?;
-    cursor.pending = None;
-    cursor.after_purchase = Some(confirmed.0);
-    cursor.confirmed += 1;
-    report(ActivityEvent::Collected(GameMode::DiamondHourglasses, 1));
-    Ok(confirmed)
+    // Like `stable_paid_status`, but the weekly diamond prompt can stand
+    // between the tap and the purchase. It is answered once.
+    let mut last = None;
+    let mut prompt_answered = false;
+    for _ in 0..12 {
+        vision::ensure_not_cancelled(cancelled)?;
+        let (screen, size) = vision::screenshot(serial)?;
+        let shown = paid_status(&screen)?;
+        let current = shown.filter(|status| confirms_purchase(price, *status));
+        if let Some(status) = current.filter(|_| current == last) {
+            cursor.pending = None;
+            cursor.after_purchase = Some(status);
+            cursor.confirmed += 1;
+            report(ActivityEvent::Collected(GameMode::DiamondHourglasses, 1));
+            return Ok(Ok((status, size)));
+        }
+        last = current;
+        // A dialog hides the AFK page controls, so only then read the screen text.
+        if shown.is_none() && !prompt_answered {
+            match hourglass_diamond_prompt(&ocr::recognize(&screen)?, price) {
+                Some(HourglassPrompt::Confirm(button)) => {
+                    let confirm = match button {
+                        Some(point) => Some(point),
+                        None => vision::get_match(
+                            &screen,
+                            &["navigation/confirm.png", "confirm_text.png"],
+                            vision::lower_screen(),
+                            0.8,
+                        )?
+                        .map(|(_, found)| found.center()),
+                    };
+                    // Without a button keep waiting; the prompt is read again.
+                    if let Some((x, y)) = confirm {
+                        vision::ensure_not_cancelled(cancelled)?;
+                        adb::tap_game_point(serial, x, y, size).map_err(|e| e.to_string())?;
+                        prompt_answered = true;
+                        log(tr!("daily-extras-diamond-prompt-confirmed", price = price));
+                    }
+                }
+                Some(HourglassPrompt::OtherCharge(button)) => {
+                    match button {
+                        Some((x, y)) => {
+                            adb::tap_game_point(serial, x, y, size).map_err(|e| e.to_string())?
+                        }
+                        None => adb::press_back(serial).map_err(|e| e.to_string())?,
+                    }
+                    // Nothing was confirmed, so nothing was bought.
+                    cursor.pending = None;
+                    vision::settle_cancellable(cancelled)?;
+                    return Ok(Err(HourglassStop::DiamondPromptOtherCharge { price }));
+                }
+                None => {}
+            }
+        }
+        vision::settle_cancellable(cancelled)?;
+    }
+    Err(tr!("daily-extras-the-hourglass-purchase-could-not-be").into())
 }
 
 fn allowed_price(
@@ -311,7 +440,9 @@ fn run_paid(
     common::navigate_to_afk_stages(serial, cancelled, log)?;
     report(ActivityEvent::ModeEntered(GameMode::DiamondHourglasses));
     if cursor.pending.is_some() {
-        finish_purchase(serial, cursor, cancelled, report)?;
+        if let Err(reason) = finish_purchase(serial, cursor, cancelled, log, report)? {
+            return Ok(reason);
+        }
     }
     let mut retry = false;
     let mut offer = match retry_paid_offer(|| {
@@ -342,7 +473,11 @@ fn run_paid(
         adb::tap_game_point(serial, 965, 1410, offer.size).map_err(|e| e.to_string())?;
         // The game advances the daily price after a purchase. This receipt
         // also works when AFK loot credits diamonds to the same wallet.
-        (offer.status, offer.size) = finish_purchase(serial, cursor, cancelled, report)?;
+        (offer.status, offer.size) = match finish_purchase(serial, cursor, cancelled, log, report)?
+        {
+            Ok(confirmed) => confirmed,
+            Err(reason) => return Ok(reason),
+        };
         offer.balance -= price;
     }
 }
@@ -568,6 +703,86 @@ mod tests {
         assert!(!confirms_purchase(300, PaidStatus::Price(50)));
         assert!(!confirms_purchase(300, PaidStatus::FreeAvailable));
         assert!(!confirms_purchase(400, PaidStatus::Exhausted));
+    }
+
+    fn at(value: &str, x: f32, y: f32) -> ocr::TextLine {
+        ocr::TextLine {
+            text: value.into(),
+            x: x - 90.0,
+            y: y - 25.0,
+            width: 180.0,
+            height: 50.0,
+        }
+    }
+
+    #[test]
+    fn the_diamond_prompt_names_the_planned_charge_or_another() {
+        let read = |texts: &[&str], price| diamond_prompt_charge(texts.iter().copied(), price);
+        assert_eq!(
+            read(&["Confirm to use Diamonds?"], 50),
+            Some(DiamondCharge::Planned)
+        );
+        assert_eq!(
+            read(&["Confirmto use Diamonds ?"], 50),
+            Some(DiamondCharge::Planned)
+        );
+        assert_eq!(
+            read(&["Confirm to use 50 Diamonds?"], 50),
+            Some(DiamondCharge::Planned)
+        );
+        assert_eq!(
+            read(&["Confirm to use 100 Diamonds?"], 50),
+            Some(DiamondCharge::Other)
+        );
+        assert_eq!(read(&["Spend 50 Diamonds to purchase?"], 50), None);
+        assert_eq!(read(&[], 50), None);
+    }
+
+    #[test]
+    fn the_hourglass_diamond_prompt_is_confirmed_only_for_the_planned_price() {
+        let dialog = |text: &str| {
+            vec![
+                at(text, 540.0, 900.0),
+                at("Cancel", 330.0, 1150.0),
+                at("Confirm", 750.0, 1150.0),
+            ]
+        };
+        assert_eq!(
+            hourglass_diamond_prompt(&dialog("Confirm to use Diamonds?"), 50),
+            Some(HourglassPrompt::Confirm(Some((750, 1150))))
+        );
+        assert_eq!(
+            hourglass_diamond_prompt(&dialog("Confirm to use 50 Diamonds?"), 50),
+            Some(HourglassPrompt::Confirm(Some((750, 1150))))
+        );
+        assert_eq!(
+            hourglass_diamond_prompt(&dialog("Confirm to use 300 Diamonds?"), 50),
+            Some(HourglassPrompt::OtherCharge(Some((330, 1150))))
+        );
+        // Without readable buttons the caller falls back to templates or Back.
+        assert_eq!(
+            hourglass_diamond_prompt(&[at("Confirm to use Diamonds?", 540.0, 900.0)], 50),
+            Some(HourglassPrompt::Confirm(None))
+        );
+        // The wallet and the price badge on the AFK page are not the prompt.
+        assert_eq!(
+            hourglass_diamond_prompt(
+                &[
+                    at("Diamonds", 540.0, 40.0),
+                    at("Confirm to use Diamonds?", 540.0, 1800.0)
+                ],
+                50
+            ),
+            None
+        );
+        assert_eq!(
+            hourglass_diamond_prompt(&[at("50", 965.0, 1480.0)], 50),
+            None
+        );
+        assert_eq!(
+            HourglassStop::DiamondPromptOtherCharge { price: 50 }.message(),
+            tr!("activity-diamond-prompt-other-charge", price = 50)
+        );
     }
 
     #[test]

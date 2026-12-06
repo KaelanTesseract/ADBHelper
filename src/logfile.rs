@@ -173,10 +173,6 @@ impl LogFile {
         }
     }
 
-    pub fn write(&mut self, message: &str) {
-        self.write_at(&Stamp::now(), message);
-    }
-
     pub fn write_at(&mut self, stamp: &Stamp, message: &str) {
         let Some(directory) = self.directory.clone() else {
             return;

@@ -34,7 +34,7 @@ impl PlayerApp {
                     let _ = sender.send(Event::UpdateProgress(percent));
                 },
                 |line| {
-                    let _ = sender.send(Event::Log(line));
+                    let _ = sender.send(Event::log(line));
                 },
             );
             let _ = sender.send(Event::UpdateReady(result));

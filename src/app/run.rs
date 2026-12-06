@@ -23,7 +23,7 @@ impl PlayerApp {
                     tr!("app-run-label-failed-error", label = label, error = error)
                 }
             };
-            let _ = sender.send(Event::Log(message));
+            let _ = sender.send(Event::log(message));
             let _ = sender.send(Event::Busy(false));
         });
     }
@@ -145,7 +145,7 @@ impl PlayerApp {
                     Some(error),
                 ),
             };
-            let _ = sender.send(Event::Log(message));
+            let _ = sender.send(Event::log(message));
             let error = error.filter(|_| !cancelled.load(Ordering::Relaxed));
             let _ = sender.send(Event::StagesFinished(action, error));
             let _ = sender.send(Event::Busy(false));
@@ -185,14 +185,14 @@ fn after_failed_step(
     sender: &Sender<Event>,
 ) -> Result<(), StepError> {
     let Some(next) = next else {
-        let _ = sender.send(Event::Log(tr!(
+        let _ = sender.send(Event::log(tr!(
             "app-run-step-failed",
             step = step.label(),
             error = error
         )));
         return Ok(());
     };
-    let _ = sender.send(Event::Log(tr!(
+    let _ = sender.send(Event::log(tr!(
         "app-run-step-failed-continuing",
         step = step.label(),
         error = error,
@@ -206,7 +206,7 @@ fn after_failed_step(
                 serial,
                 cancelled,
                 &mut |message| {
-                    let _ = sender.send(Event::Log(message));
+                    let _ = sender.send(Event::log(message));
                 },
             )
             .map(|()| 0)
@@ -248,7 +248,7 @@ pub(super) fn run_step(
         ))
     })?;
     let mut log = |message| {
-        let _ = sender.send(Event::Log(message));
+        let _ = sender.send(Event::log(message));
     };
     if matches!(
         mode,

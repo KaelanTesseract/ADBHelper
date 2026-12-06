@@ -398,7 +398,11 @@ pub fn run(
             )? {
                 StageResult::Won => {
                     cleared = cleared.saturating_add(1);
-                    log(format!("{}: {cleared} Etagen geschafft.", tower.label()));
+                    log(tr!(
+                        "legend-trial-label-floors-cleared",
+                        label = tower.label(),
+                        cleared = cleared
+                    ));
                     if !continue_after_win(&mut driver)? {
                         return Ok(TowerReport {
                             cleared,
@@ -407,10 +411,16 @@ pub fn run(
                     }
                 }
                 StageResult::FormationFailed => {
+                    // Not an error: the tower ends here and the next one starts.
+                    log(tr!(
+                        "legend-trial-label-no-team-cleared-the-next-floor",
+                        label = tower.label(),
+                        cleared = cleared
+                    ));
                     return Ok(TowerReport {
                         cleared,
                         end: TowerEnd::AttemptsExhausted,
-                    })
+                    });
                 }
                 StageResult::FinalStage => {
                     return Ok(TowerReport {

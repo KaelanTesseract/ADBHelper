@@ -979,6 +979,15 @@ fn battle_with_current_team(
     Ok(StageResult::FormationFailed)
 }
 
+/// After every attempt of a team was lost, failing to open Records for the
+/// next suggested team means no further team can be tried on this stage. That
+/// ends the stage like an exhausted team list instead of failing the action.
+/// Stop, connection loss, game crashes and failed recovery keep their own
+/// handling, and a stage without any battle yet still reports the problem.
+fn team_switch_failure_ends_stage(error: &ActionError, tried: bool) -> bool {
+    tried && matches!(error, ActionError::Message(_)) && !error.is_transport()
+}
+
 pub(super) fn play_one_stage(
     serial: &str,
     log: &mut impl FnMut(String),
@@ -996,6 +1005,8 @@ pub(super) fn play_one_stage(
         used: 0,
     };
     let first = resume.unwrap_or(current);
+    // A resumed stage has already used attempts before the restart.
+    let mut tried = resume.is_some();
     if first.slot == TeamSlot::Fallback {
         return battle_with_current_team(serial, settings, log, size, cancelled, first, progress);
     }
@@ -1007,6 +1018,7 @@ pub(super) fn play_one_stage(
         if copy_is_open {
             ensure_battle_screen(serial, settings.mode, cancelled)?;
         }
+        tried = true;
         log("Trying the currently selected team first.".into());
         match battle_with_current_team(serial, settings, log, size, cancelled, first, progress)? {
             StageResult::Won => return Ok(StageResult::Won),
@@ -1032,7 +1044,7 @@ pub(super) fn play_one_stage(
             if settings.mode == GameMode::DurasTrials {
                 super::duras_trials::ensure_formation(serial, cancelled)?;
             }
-            let choice = copy_next_formation(
+            let choice = match copy_next_formation(
                 &mut AdbFormationBrowser {
                     serial,
                     mode: settings.mode,
@@ -1042,7 +1054,17 @@ pub(super) fn play_one_stage(
                 &mut formation_number,
                 settings.max_formations,
                 pass,
-            )?;
+            ) {
+                Ok(choice) => choice,
+                Err(error) if team_switch_failure_ends_stage(&error, tried) => {
+                    log(tr!(
+                        "afk-stages-no-further-team-could-be-opened",
+                        error = error.to_string()
+                    ));
+                    return Ok(StageResult::FormationFailed);
+                }
+                Err(error) => return Err(error),
+            };
             let slot = match choice {
                 FormationChoice::Copied => TeamSlot::Ranked(pass, formation_number),
                 FormationChoice::CurrentTeam if resume.is_none() => TeamSlot::Fallback,
@@ -1052,6 +1074,7 @@ pub(super) fn play_one_stage(
             let used = resume
                 .filter(|cursor| cursor.slot == slot)
                 .map_or(0, |cursor| cursor.used);
+            tried = true;
             log(tr!(
                 "afk-stages-trying-team-formation-number-pass",
                 formation_number = formation_number,
@@ -1634,6 +1657,24 @@ where
 mod tests {
     use super::*;
     use std::sync::atomic::Ordering;
+
+    #[test]
+    fn a_failed_switch_to_another_team_ends_only_a_stage_that_was_already_tried() {
+        let timeout: ActionError = "Timed out waiting for battle/records.png.".into();
+        assert!(team_switch_failure_ends_stage(&timeout, true));
+        // Before any battle the screen problem is reported as before.
+        assert!(!team_switch_failure_ends_stage(&timeout, false));
+        // Stop, lost connections, crashes and failed recovery keep their handling.
+        for error in [
+            ActionError::Cancelled,
+            ActionError::GameCrashed,
+            ActionError::BattleResultTimeout,
+            ActionError::Unrecoverable("gone".into()),
+            ActionError::Message("error: device offline".into()),
+        ] {
+            assert!(!team_switch_failure_ends_stage(&error, true), "{error:?}");
+        }
+    }
 
     #[test]
     fn timeout_cursor_keeps_the_remaining_attempts_and_rank_order() {

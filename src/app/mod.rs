@@ -51,7 +51,9 @@ use std::time::{Duration, Instant};
 
 enum Event {
     Devices(Result<adb::Scan, String>),
-    Log(String),
+    /// A log line with the time it was sent. The window can drain the queue
+    /// much later, for example while it is minimized during a long Daily.
+    Log(crate::logfile::Stamp, String),
     Busy(bool),
     Activity(ActivityEvent),
     RecoveryStatus(String),
@@ -67,6 +69,32 @@ enum Event {
     InstallerReady(Result<std::path::PathBuf, String>),
     /// The release pictures were loaded at start (or not); the message says how it went.
     PicturesLoaded(String),
+}
+
+impl Event {
+    /// A log line stamped now, on the sending thread.
+    fn log(message: impl Into<String>) -> Self {
+        Self::log_at(crate::logfile::Stamp::now(), message)
+    }
+
+    fn log_at(stamp: crate::logfile::Stamp, message: impl Into<String>) -> Self {
+        Self::Log(stamp, message.into())
+    }
+}
+
+/// Writes one line to the log file with its own stamp and keeps the newest
+/// lines for the window.
+fn record_log(
+    file: &mut crate::logfile::LogFile,
+    lines: &mut VecDeque<String>,
+    stamp: &crate::logfile::Stamp,
+    message: String,
+) {
+    file.write_at(stamp, &message);
+    if lines.len() >= 300 {
+        lines.pop_front();
+    }
+    lines.push_back(message);
 }
 
 enum ArtworkState {
@@ -426,12 +454,8 @@ impl PlayerApp {
     }
 
     fn log(&mut self, message: impl Into<String>) {
-        let message = message.into();
-        self.log_file.write(&message);
-        if self.logs.len() >= 300 {
-            self.logs.pop_front();
-        }
-        self.logs.push_back(message);
+        let stamp = crate::logfile::Stamp::now();
+        record_log(&mut self.log_file, &mut self.logs, &stamp, message.into());
     }
 
     fn refresh_devices(&self) {
@@ -476,7 +500,9 @@ impl PlayerApp {
                 Event::Devices(Err(error)) => {
                     self.log(tr!("app-adb-device-discovery-failed-error", error = error))
                 }
-                Event::Log(message) => self.log(message),
+                Event::Log(stamp, message) => {
+                    record_log(&mut self.log_file, &mut self.logs, &stamp, message)
+                }
                 Event::RecoveryStatus(message) => {
                     self.log(&message);
                     self.recovery_notice = Some(message);
@@ -903,5 +929,42 @@ mod resize_tests {
         assert_eq!(at(500.0, 698.0), Some(egui::ResizeDirection::South));
         assert_eq!(at(1.0, 1.0), Some(egui::ResizeDirection::NorthWest));
         assert_eq!(at(999.0, 699.0), Some(egui::ResizeDirection::SouthEast));
+    }
+}
+
+#[cfg(test)]
+mod log_stamp_tests {
+    use super::*;
+    use crate::logfile::{LogFile, Stamp};
+
+    #[test]
+    fn worker_lines_keep_the_time_they_were_sent() {
+        let directory =
+            std::env::temp_dir().join(format!("adbhelper-log-stamp-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        let mut file = LogFile::in_directory(Some(directory.clone()));
+        let mut lines = VecDeque::new();
+        let sent = Stamp {
+            year: 2026,
+            month: 12,
+            day: 6,
+            hour: 3,
+            minute: 4,
+            second: 5,
+        };
+        // The window may drain the queue hours later (for example while it
+        // is minimized); the file must still show when the line was sent.
+        let Event::Log(stamp, message) = Event::log_at(sent, "Battle result detected: Next.")
+        else {
+            panic!("not a log event");
+        };
+        record_log(&mut file, &mut lines, &stamp, message);
+        let written = std::fs::read_to_string(directory.join("adbhelper-2026-12-06.log")).unwrap();
+        assert_eq!(written, "03:04:05  Battle result detected: Next.\r\n");
+        assert_eq!(
+            lines.back().map(String::as_str),
+            Some("Battle result detected: Next.")
+        );
+        let _ = std::fs::remove_dir_all(&directory);
     }
 }
