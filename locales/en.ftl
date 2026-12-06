@@ -536,6 +536,7 @@ app-updates-the-update-service-is-unavailable = The update service is unavailabl
 app-updates-patch-notes = Patch notes
 app-updates-loading-release-graphic = Loading release graphic …
 app-updates-view-release-graphic-on-github = View release graphic on GitHub
+app-updates-patch-notes-unavailable = The patch notes could not be loaded. They are on the release page on GitHub.
 app-updates-download-and-install = Download and install
 app-updates-release-on-github = Release on GitHub
 app-updates-adbhelper-will-restart-automatically-after-installation = ADBHelper will restart automatically after installation.
@@ -596,11 +597,9 @@ timing-wait-times-factor = Wait times ×{ $factor }
 
 ## updater
 
-updater-the-release-has-no-windows-x64 = The release has no Windows x64 executable.
 updater-invalid-release-file = Invalid release file.
 updater-the-release-has-no-sha-256 = The release has no SHA-256 checksum.
 updater-invalid-release-checksum = Invalid release checksum.
-updater-the-release-has-no-patch-notes = The release has no patch notes.
 updater-the-download-is-incomplete = The download is incomplete.
 updater-the-downloaded-file-s-checksum-does = The downloaded file’s checksum does not match.
 updater-invalid-windows-executable = Invalid Windows executable.
@@ -619,6 +618,7 @@ updater-the-update-must-run-through-the = The update must run through the separa
 updater-the-update-was-cancelled-because-the = The update was cancelled because the installed executable changed.
 updater-invalid-release-response-e = Invalid release response: { $e }
 updater-update-check-failed-e = Update check failed: { $e }
+updater-github-rate-limited = GitHub is limiting requests right now. Please try again later.
 updater-adbhelper-was-updated-to-version-version = ADBHelper was updated to version { $version }.
 updater-could-not-write-to-the-application = Could not write to the application folder. Move ADBHelper to a folder you can write to: { $e }
 updater-download-failed-e = Download failed: { $e }
@@ -724,7 +724,6 @@ assets-package-unsafe-entry = The picture package contains an entry that is not 
 assets-package-file-mismatch = A picture in the package does not match its file list: { $file }
 assets-package-no-list = The picture package has no valid file list for this version.
 updater-the-release-has-no-signed-pictures = The release has no signed pictures.
-updater-no-release-for-version = There is no release for version { $version }.
 activity-hero-box-scan = Hero Box scan
 app-hero-box-scan = Scan ascension and EX weapon
 app-hero-box-scan-hint = Reads only the ascension and EX weapon level of every owned hero. Set the faction filter in the Resonating Hall to All. The full hero database scan with stats is in Settings.

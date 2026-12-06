@@ -119,6 +119,10 @@ impl PlayerApp {
                     version2 = release.version
                 ));
                 ui.strong(tr!("app-updates-patch-notes"));
+                if release.notes.trim().is_empty() {
+                    ui.label(tr!("app-updates-patch-notes-unavailable"));
+                    ui.hyperlink_to(&release.url, &release.url);
+                }
                 egui::ScrollArea::vertical()
                     .id_salt("update-patchnotes")
                     .max_height((context.content_rect().height() - 260.0).clamp(80.0, 360.0))

@@ -536,6 +536,7 @@ app-updates-the-update-service-is-unavailable = Der Update-Dienst ist nicht verf
 app-updates-patch-notes = Patchnotes
 app-updates-loading-release-graphic = Release-Grafik wird geladen …
 app-updates-view-release-graphic-on-github = Release-Grafik auf GitHub ansehen
+app-updates-patch-notes-unavailable = Die Patchnotes konnten nicht geladen werden. Sie stehen auf der Release-Seite bei GitHub.
 app-updates-download-and-install = Herunterladen und installieren
 app-updates-release-on-github = Release auf GitHub
 app-updates-adbhelper-will-restart-automatically-after-installation = Nach der Installation startet ADBHelper automatisch neu.
@@ -596,11 +597,9 @@ timing-wait-times-factor = Wartezeiten ×{ $factor }
 
 ## updater
 
-updater-the-release-has-no-windows-x64 = Das Release enthält keine Windows-x64-EXE.
 updater-invalid-release-file = Ungültige Release-Datei.
 updater-the-release-has-no-sha-256 = Das Release enthält keine SHA-256-Prüfsumme.
 updater-invalid-release-checksum = Ungültige Release-Prüfsumme.
-updater-the-release-has-no-patch-notes = Das Release enthält keine Patchnotes.
 updater-the-download-is-incomplete = Der Download ist unvollständig.
 updater-the-downloaded-file-s-checksum-does = Die Prüfsumme des Downloads stimmt nicht überein.
 updater-invalid-windows-executable = Keine gültige Windows-EXE.
@@ -619,6 +618,7 @@ updater-the-update-must-run-through-the = Update muss vom separaten Helfer ausge
 updater-the-update-was-cancelled-because-the = Die installierte EXE wurde zwischenzeitlich verändert; Update abgebrochen.
 updater-invalid-release-response-e = Ungültige Release-Antwort: { $e }
 updater-update-check-failed-e = Update-Prüfung fehlgeschlagen: { $e }
+updater-github-rate-limited = GitHub begrenzt gerade die Anfragen. Bitte versuche es später noch einmal.
 updater-adbhelper-was-updated-to-version-version = ADBHelper wurde auf Version { $version } aktualisiert.
 updater-could-not-write-to-the-application = Der Programmordner ist nicht beschreibbar. Verschiebe ADBHelper in einen eigenen Ordner: { $e }
 updater-download-failed-e = Download fehlgeschlagen: { $e }
@@ -724,7 +724,6 @@ assets-package-unsafe-entry = Das Bilderpaket enthält einen unzulässigen Eintr
 assets-package-file-mismatch = Ein Bild im Paket passt nicht zu seiner Dateiliste: { $file }
 assets-package-no-list = Das Bilderpaket hat keine gültige Dateiliste für diese Version.
 updater-the-release-has-no-signed-pictures = Das Release enthält keine signierten Bilder.
-updater-no-release-for-version = Für Version { $version } gibt es kein Release.
 activity-hero-box-scan = Hero-Box-Scan
 app-hero-box-scan = Aufstieg und EX-Waffe scannen
 app-hero-box-scan-hint = Liest nur Aufstieg und EX-Waffen-Stufe jedes eigenen Helden. Stelle den Fraktionsfilter in der Resonating Hall auf „Alle“. Den vollen Scan der Heldendatenbank mit Werten gibt es in den Einstellungen.
