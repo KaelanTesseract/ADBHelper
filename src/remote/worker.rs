@@ -26,6 +26,8 @@ const MIN_STATE_INTERVAL: Duration = Duration::from_secs(1);
 const HEARTBEAT: Duration = Duration::from_secs(10);
 /// Lines kept for `watch` catch-up.
 const LOG_RING: usize = 300;
+/// Pending acks kept for the next message; older ones are stale anyway.
+const MAX_PENDING_ACKS: usize = 20;
 const BACKOFF_START: Duration = Duration::from_secs(2);
 const BACKOFF_MAX: Duration = Duration::from_secs(60);
 /// Upper bound for a relay's `Retry-After`, so a bad header cannot stall the worker.
@@ -179,6 +181,9 @@ impl WorkerState {
                 }
                 AppUpdate::Ack(ack) => {
                     self.acks.push(ack);
+                    if self.acks.len() > MAX_PENDING_ACKS {
+                        self.acks.drain(..self.acks.len() - MAX_PENDING_ACKS);
+                    }
                     self.dirty = true;
                 }
                 AppUpdate::LastDaily(message) => self.last_daily = Some(message),
@@ -207,7 +212,13 @@ impl WorkerState {
         }
         let newest = reply.msgs.iter().map(|(id, _)| *id).max().unwrap_or(0);
         // Forged or broken blobs are skipped, but the cursor still moves past them.
-        self.after = self.after.max(reply.last).max(newest);
+        // A full page may end before `last`: then continue after the page only.
+        let next = if self.more_waiting {
+            newest
+        } else {
+            newest.max(reply.last)
+        };
+        self.after = self.after.max(next);
         for (_, blob) in &reply.msgs {
             self.handle_blob(blob, now);
         }
@@ -246,25 +257,29 @@ impl WorkerState {
 
     fn publish(&mut self, relay: &mut dyn Relay, now: Instant) -> Result<(), RelayError> {
         if self.last_daily_wanted {
-            if let Some(mut message) = self.last_daily.clone() {
-                message.t = "last_daily".into();
-                message.s = self.session.clone();
-                message.q = self.q;
-                message.time = unix_millis();
-                message.ver = VERSION.into();
-                message.proto = PROTO;
-                let json = serde_json::to_vec(&message).expect("serializable");
-                relay.put(
-                    &self.keys.box_to_phone,
-                    &self.keys.seal(Direction::ToPhone, &json),
-                )?;
-                self.q += 1;
-            }
+            // Without a Daily in this session the phone gets `result: None`.
+            let message = LastDailyMessage {
+                t: "last_daily".into(),
+                s: self.session.clone(),
+                q: self.q,
+                time: unix_millis(),
+                ver: VERSION.into(),
+                proto: PROTO,
+                result: self.last_daily.as_ref().and_then(|m| m.result.clone()),
+            };
+            let json = serde_json::to_vec(&message).expect("serializable");
+            relay.put(
+                &self.keys.box_to_phone,
+                &self.keys.seal(Direction::ToPhone, &json),
+            )?;
+            self.q += 1;
             self.last_daily_wanted = false;
         }
 
         if !self.is_watched(now) {
+            // Nobody waits for these any more.
             self.catch_up = None;
+            self.acks.clear();
             return Ok(());
         }
         let Some(latest) = &self.latest else {
@@ -439,7 +454,7 @@ impl Relay for Stoppable {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::remote::protocol::{ActionInfo, DeviceInfo, RemoteAction};
+    use crate::remote::protocol::{ActionInfo, DailyResult, DeviceInfo, RemoteAction};
     use std::collections::HashMap;
     use std::sync::atomic::AtomicUsize;
     use std::sync::mpsc::{channel, RecvTimeoutError};
@@ -492,12 +507,14 @@ mod tests {
             if let Some(error) = shared.errors.pop_front() {
                 return Err(error);
             }
-            let msgs: Vec<(u64, String)> = shared
+            let pending: Vec<(u64, String)> = shared
                 .boxes
                 .get(box_id)
                 .map(|m| m.iter().filter(|(id, _)| *id > after).cloned().collect())
                 .unwrap_or_default();
-            let last = msgs.last().map_or(after, |(id, _)| *id);
+            // Like api.php: at most 50 per page, `last` is the newest id in the box.
+            let last = pending.last().map_or(after, |(id, _)| *id);
+            let msgs = pending.into_iter().take(GET_PAGE).collect();
             Ok(GetReply {
                 msgs,
                 last,
@@ -800,6 +817,9 @@ mod tests {
         h.updates
             .send(AppUpdate::Log((0..10).map(line).collect()))
             .unwrap();
+        h.run(0);
+        h.watch(4);
+        // An ack produced while the watch is on its way goes out with the answer.
         h.updates
             .send(AppUpdate::Ack(Ack {
                 id: "abc".into(),
@@ -807,8 +827,6 @@ mod tests {
                 msg: String::new(),
             }))
             .unwrap();
-        h.run(0);
-        h.watch(4);
         h.run(1);
         let published = h.published();
         let ns: Vec<u64> = published[0]["log"]
@@ -855,7 +873,11 @@ mod tests {
         let mut h = harness();
         h.phone_sends(r#"{"t":"last_daily","dev":"7F3A"}"#);
         h.run(0);
-        assert!(h.published().is_empty(), "nothing to answer yet");
+        let published = h.published();
+        assert_eq!(published.len(), 1, "answered even without a Daily");
+        assert_eq!(published[0]["t"], "last_daily");
+        assert!(published[0]["result"].is_null());
+        assert!(!published[0]["s"].as_str().unwrap().is_empty());
 
         h.updates
             .send(AppUpdate::LastDaily(LastDailyMessage {
@@ -865,16 +887,78 @@ mod tests {
                 time: 0,
                 ver: String::new(),
                 proto: 0,
-                result: None,
+                result: Some(DailyResult {
+                    finished: "12:30".into(),
+                    stopped: false,
+                    steps: Vec::new(),
+                    stats: Vec::new(),
+                }),
             }))
             .unwrap();
         h.phone_sends(r#"{"t":"last_daily","dev":"7F3A"}"#);
         h.run(1);
         let published = h.published();
-        assert_eq!(published.len(), 1);
-        assert_eq!(published[0]["t"], "last_daily");
-        assert!(!published[0]["s"].as_str().unwrap().is_empty());
+        assert_eq!(published.len(), 2);
+        assert_eq!(published[1]["t"], "last_daily");
+        assert_eq!(published[1]["result"]["finished"], "12:30");
+        assert!(published[1]["q"].as_u64() > published[0]["q"].as_u64());
         assert!(h.commands().is_empty(), "handled inside the worker");
+    }
+
+    #[test]
+    fn full_page_does_not_skip_messages() {
+        let mut h = harness();
+        let ch = current_challenge(&mut h, 0);
+        h.events.try_iter().count();
+        for id in 1..=120u8 {
+            h.phone_sends(&start_json(id, &ch));
+        }
+        // Full pages poll again at the active rate until the box is drained.
+        assert_eq!(h.run(1), PollHint::default().active);
+        assert_eq!(h.run(2), PollHint::default().active);
+        h.run(3);
+        assert_eq!(h.commands().len(), 120, "every command delivered");
+    }
+
+    #[test]
+    fn acks_are_dropped_while_unwatched_and_capped() {
+        let ack = |i: u32| {
+            AppUpdate::Ack(Ack {
+                id: format!("ack{i}"),
+                ok: true,
+                msg: String::new(),
+            })
+        };
+        let mut h = harness();
+        h.updates
+            .send(AppUpdate::State(state_message(false)))
+            .unwrap();
+        for i in 0..100 {
+            h.updates.send(ack(i)).unwrap();
+        }
+        h.run(0);
+        h.watch(-1);
+        h.run(1);
+        let published = h.published();
+        assert!(
+            published[0]["acks"].as_array().unwrap().is_empty(),
+            "stale acks dropped"
+        );
+
+        for i in 100..200 {
+            h.updates.send(ack(i)).unwrap();
+        }
+        h.run(1); // drained, not yet due (1/s)
+        h.run(3);
+        let published = h.published();
+        let ids: Vec<&str> = published[1]["acks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["id"].as_str().unwrap())
+            .collect();
+        let expected: Vec<String> = (180..200).map(|i| format!("ack{i}")).collect();
+        assert_eq!(ids, expected, "newest 20 kept");
     }
 
     #[test]
