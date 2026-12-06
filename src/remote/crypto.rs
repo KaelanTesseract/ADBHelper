@@ -250,9 +250,21 @@ mod tests {
     }
 
     #[test]
+    fn size_limit_is_enforced_exactly() {
+        let keys = vector_keys();
+        // blob bytes = 1 + 12 + plaintext + 16; 12 288 bytes = 16 384 chars.
+        let at_limit = keys.seal(Direction::ToPc, &vec![7u8; 12_288 - 29]);
+        assert_eq!(at_limit.len(), MAX_BLOB_CHARS);
+        assert_eq!(keys.open(Direction::ToPc, &at_limit).unwrap().len(), 12_259);
+        let over = keys.seal(Direction::ToPc, &vec![7u8; 12_291 - 29]);
+        assert!(over.len() > MAX_BLOB_CHARS);
+        assert!(keys.open(Direction::ToPc, &over).is_none());
+    }
+
+    #[test]
     fn open_rejects_oversize_and_garbage() {
         let keys = vector_keys();
-        assert!(keys.open(Direction::ToPc, &"A".repeat(16_385)).is_none());
+        assert!(keys.open(Direction::ToPc, &"A".repeat(16_386)).is_none());
         assert!(keys.open(Direction::ToPc, "!!not base64!!").is_none());
         assert!(keys.open(Direction::ToPc, "").is_none());
     }
