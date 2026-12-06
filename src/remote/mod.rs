@@ -3,3 +3,7 @@
 // used by the remote worker (next tasks)
 #[allow(dead_code)]
 pub mod crypto;
+
+// used by the remote worker (next tasks)
+#[allow(dead_code)]
+pub mod protocol;
