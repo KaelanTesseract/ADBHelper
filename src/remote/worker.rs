@@ -1,0 +1,977 @@
+//! The remote worker (spec §8.3, §8.6): polls `to-pc`, forwards valid
+//! commands to the app and publishes state to `to-phone` while a phone watches.
+
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine;
+use ring::rand::{SecureRandom, SystemRandom};
+
+use super::crypto::{Direction, Keys, Secret};
+use super::protocol::{
+    parse_incoming, split_state, Ack, LastDailyMessage, LogLine, RemoteCommand, ReplayGuard,
+    StateMessage, MAX_OUTGOING_PLAINTEXT, PROTO,
+};
+use super::relay::{GetReply, PollHint, Relay, RelayError};
+
+/// How long a `watch` keeps the PC publishing.
+const WATCH_WINDOW: Duration = Duration::from_secs(60);
+/// Changed state goes out at most this often.
+const MIN_STATE_INTERVAL: Duration = Duration::from_secs(1);
+/// Unchanged state is repeated this often while watched (carries the challenge).
+const HEARTBEAT: Duration = Duration::from_secs(10);
+/// Lines kept for `watch` catch-up.
+const LOG_RING: usize = 300;
+const BACKOFF_START: Duration = Duration::from_secs(2);
+const BACKOFF_MAX: Duration = Duration::from_secs(60);
+/// Upper bound for a relay's `Retry-After`, so a bad header cannot stall the worker.
+const MAX_RETRY_AFTER: Duration = Duration::from_secs(300);
+/// A `get` returns at most this many messages; a full page means more are waiting.
+const GET_PAGE: usize = 50;
+/// Granularity of the stop check while sleeping.
+const SLEEP_SLICE: Duration = Duration::from_millis(100);
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum RemoteStatus {
+    Connecting,
+    Ok {
+        phone_seen: Option<(String, Instant)>,
+    },
+    Backoff {
+        until: Instant,
+        reason: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum WorkerEvent {
+    Command {
+        id: [u8; 16],
+        dev: String,
+        command: RemoteCommand,
+    },
+    Status(RemoteStatus),
+}
+
+/// What the app sends to the worker.
+#[derive(Clone, Debug)]
+pub enum AppUpdate {
+    State(StateMessage),
+    Log(Vec<LogLine>),
+    Ack(Ack),
+    LastDaily(LastDailyMessage),
+}
+
+/// Everything the worker keeps between poll cycles.
+pub struct WorkerState {
+    keys: Keys,
+    guard: ReplayGuard,
+    events: Sender<WorkerEvent>,
+    updates: Receiver<AppUpdate>,
+    wake: Box<dyn Fn() + Send>,
+    /// Cursor for `to-pc`.
+    after: u64,
+    session: String,
+    q: u64,
+    poll: PollHint,
+    failures: u32,
+    connected: bool,
+    watch_until: Option<Instant>,
+    phone_seen: Option<(String, Instant)>,
+    latest: Option<StateMessage>,
+    dirty: bool,
+    last_put: Option<Instant>,
+    log: VecDeque<LogLine>,
+    /// Highest log number already published in a state message.
+    log_sent: Option<u64>,
+    /// `log_after` of a `watch` still to be answered.
+    catch_up: Option<i64>,
+    acks: Vec<Ack>,
+    last_daily: Option<LastDailyMessage>,
+    last_daily_wanted: bool,
+    more_waiting: bool,
+}
+
+impl WorkerState {
+    pub fn new(
+        secret: &Secret,
+        events: Sender<WorkerEvent>,
+        updates: Receiver<AppUpdate>,
+        wake: Box<dyn Fn() + Send>,
+    ) -> Self {
+        Self {
+            keys: Keys::derive(secret),
+            guard: ReplayGuard::new(),
+            events,
+            updates,
+            wake,
+            after: 0,
+            session: new_session_id(),
+            q: 0,
+            poll: PollHint::default(),
+            failures: 0,
+            connected: false,
+            watch_until: None,
+            phone_seen: None,
+            latest: None,
+            dirty: false,
+            last_put: None,
+            log: VecDeque::new(),
+            log_sent: None,
+            catch_up: None,
+            acks: Vec::new(),
+            last_daily: None,
+            last_daily_wanted: false,
+            more_waiting: false,
+        }
+    }
+}
+
+fn new_session_id() -> String {
+    let mut bytes = [0u8; 16];
+    SystemRandom::new()
+        .fill(&mut bytes)
+        .expect("system random source");
+    URL_SAFE_NO_PAD.encode(bytes)
+}
+
+/// One poll cycle: read `to-pc`, handle commands, publish if watched.
+/// Returns how long to sleep before the next cycle.
+pub fn run_once(state: &mut WorkerState, relay: &mut dyn Relay, now: Instant) -> Duration {
+    state.drain_updates();
+    state.guard.rotate_if_due(now);
+    match state.cycle(relay, now) {
+        Ok(()) => {
+            state.failures = 0;
+            if state.is_watched(now) || state.more_waiting {
+                state.poll.active
+            } else {
+                state.poll.idle
+            }
+        }
+        Err(error) => state.back_off(error, now),
+    }
+}
+
+impl WorkerState {
+    fn drain_updates(&mut self) {
+        while let Ok(update) = self.updates.try_recv() {
+            match update {
+                AppUpdate::State(message) => {
+                    self.latest = Some(message);
+                    self.dirty = true;
+                }
+                AppUpdate::Log(lines) => {
+                    if !lines.is_empty() {
+                        self.dirty = true;
+                    }
+                    for line in lines {
+                        if self.log.len() == LOG_RING {
+                            self.log.pop_front();
+                        }
+                        self.log.push_back(line);
+                    }
+                }
+                AppUpdate::Ack(ack) => {
+                    self.acks.push(ack);
+                    self.dirty = true;
+                }
+                AppUpdate::LastDaily(message) => self.last_daily = Some(message),
+            }
+        }
+    }
+
+    fn is_watched(&self, now: Instant) -> bool {
+        self.watch_until.is_some_and(|until| now < until)
+    }
+
+    fn emit(&self, event: WorkerEvent) {
+        let _ = self.events.send(event);
+        (self.wake)();
+    }
+
+    fn cycle(&mut self, relay: &mut dyn Relay, now: Instant) -> Result<(), RelayError> {
+        let reply = relay.get(&self.keys.box_to_pc, self.after)?;
+        self.poll = PollHint::clamped(reply.poll.idle, reply.poll.active);
+        self.more_waiting = reply.msgs.len() >= GET_PAGE;
+        if !self.connected {
+            self.connected = true;
+            self.emit(WorkerEvent::Status(RemoteStatus::Ok {
+                phone_seen: self.phone_seen.clone(),
+            }));
+        }
+        let newest = reply.msgs.iter().map(|(id, _)| *id).max().unwrap_or(0);
+        // Forged or broken blobs are skipped, but the cursor still moves past them.
+        self.after = self.after.max(reply.last).max(newest);
+        for (_, blob) in &reply.msgs {
+            self.handle_blob(blob, now);
+        }
+        self.publish(relay, now)
+    }
+
+    fn handle_blob(&mut self, blob: &str, now: Instant) {
+        let Some(plain) = self.keys.open(Direction::ToPc, blob) else {
+            return;
+        };
+        let Some(incoming) = parse_incoming(&plain) else {
+            return;
+        };
+        if !self.guard.accept(&incoming, now) {
+            return;
+        }
+        self.phone_seen = Some((incoming.dev.clone(), now));
+        self.emit(WorkerEvent::Status(RemoteStatus::Ok {
+            phone_seen: self.phone_seen.clone(),
+        }));
+        match incoming.command {
+            RemoteCommand::Watch { log_after } => {
+                self.watch_until = Some(now + WATCH_WINDOW);
+                self.catch_up = Some(self.catch_up.map_or(log_after, |c| c.min(log_after)));
+            }
+            RemoteCommand::LastDaily => self.last_daily_wanted = true,
+            command @ (RemoteCommand::Start(_) | RemoteCommand::Stop) => {
+                self.emit(WorkerEvent::Command {
+                    id: incoming.id,
+                    dev: incoming.dev,
+                    command,
+                });
+            }
+        }
+    }
+
+    fn publish(&mut self, relay: &mut dyn Relay, now: Instant) -> Result<(), RelayError> {
+        if self.last_daily_wanted {
+            if let Some(mut message) = self.last_daily.clone() {
+                message.t = "last_daily".into();
+                message.s = self.session.clone();
+                message.q = self.q;
+                message.time = unix_millis();
+                message.ver = VERSION.into();
+                message.proto = PROTO;
+                let json = serde_json::to_vec(&message).expect("serializable");
+                relay.put(
+                    &self.keys.box_to_phone,
+                    &self.keys.seal(Direction::ToPhone, &json),
+                )?;
+                self.q += 1;
+            }
+            self.last_daily_wanted = false;
+        }
+
+        if !self.is_watched(now) {
+            self.catch_up = None;
+            return Ok(());
+        }
+        let Some(latest) = &self.latest else {
+            return Ok(());
+        };
+        let since_put = self.last_put.map(|at| now.saturating_duration_since(at));
+        let due = self.catch_up.is_some()
+            || match since_put {
+                None => true,
+                Some(since) => (self.dirty && since >= MIN_STATE_INTERVAL) || since >= HEARTBEAT,
+            };
+        if !due {
+            return Ok(());
+        }
+
+        let lines: Vec<LogLine> = match (self.catch_up, self.log_sent) {
+            (Some(after), _) => self
+                .log
+                .iter()
+                .filter(|l| l.n as i64 > after)
+                .cloned()
+                .collect(),
+            (None, Some(sent)) => self.log.iter().filter(|l| l.n > sent).cloned().collect(),
+            (None, None) => self.log.iter().cloned().collect(),
+        };
+        let base = StateMessage {
+            t: "state".into(),
+            s: self.session.clone(),
+            q: self.q,
+            time: unix_millis(),
+            ver: VERSION.into(),
+            proto: PROTO,
+            ch: self.guard.current().to_string(),
+            log: Vec::new(),
+            acks: self.acks.clone(),
+            ..latest.clone()
+        };
+        for part in split_state(base, &lines, MAX_OUTGOING_PLAINTEXT) {
+            let json = serde_json::to_vec(&part).expect("serializable");
+            relay.put(
+                &self.keys.box_to_phone,
+                &self.keys.seal(Direction::ToPhone, &json),
+            )?;
+            // Counted per stored message, so a retry never reuses a `q`.
+            self.q = part.q + 1;
+        }
+        self.last_put = Some(now);
+        self.dirty = false;
+        self.catch_up = None;
+        self.acks.clear();
+        if let Some(newest) = self.log.back() {
+            self.log_sent = Some(newest.n);
+        }
+        Ok(())
+    }
+
+    fn back_off(&mut self, error: RelayError, now: Instant) -> Duration {
+        self.failures = self.failures.saturating_add(1);
+        self.connected = false;
+        let exponent = (self.failures - 1).min(6);
+        let mut wait = (BACKOFF_START * 2u32.pow(exponent)).min(BACKOFF_MAX);
+        if let RelayError::RateLimited(at_least) | RelayError::Unavailable(at_least) = &error {
+            wait = wait.max((*at_least).min(MAX_RETRY_AFTER));
+        }
+        self.emit(WorkerEvent::Status(RemoteStatus::Backoff {
+            until: now + wait,
+            reason: error.to_string(),
+        }));
+        wait
+    }
+}
+
+fn unix_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+/// The running worker thread, owned by the app.
+///
+/// `stop` (or dropping the handle) sets a flag the thread checks every 100 ms
+/// and before every request; the thread is detached, so stopping never waits
+/// for a request in flight.
+pub struct RemoteHandle {
+    pub events: Receiver<WorkerEvent>,
+    pub updates: Sender<AppUpdate>,
+    stop: Arc<AtomicBool>,
+}
+
+impl RemoteHandle {
+    pub fn start(
+        secret: Secret,
+        relay: Box<dyn Relay>,
+        wake: impl Fn() + Send + 'static,
+    ) -> RemoteHandle {
+        let (event_tx, events) = std::sync::mpsc::channel();
+        let (updates, update_rx) = std::sync::mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let mut state = WorkerState::new(&secret, event_tx, update_rx, Box::new(wake));
+        let mut relay = Stoppable {
+            inner: relay,
+            stop: stop.clone(),
+        };
+        let flag = stop.clone();
+        std::thread::Builder::new()
+            .name("remote-worker".into())
+            .spawn(move || {
+                state.emit(WorkerEvent::Status(RemoteStatus::Connecting));
+                while !flag.load(Ordering::SeqCst) {
+                    let wait = run_once(&mut state, &mut relay, Instant::now());
+                    sleep_unless_stopped(wait, &flag);
+                }
+            })
+            .expect("spawn remote worker");
+        RemoteHandle {
+            events,
+            updates,
+            stop,
+        }
+    }
+
+    pub fn stop(self) {
+        self.stop.store(true, Ordering::SeqCst);
+    }
+}
+
+impl Drop for RemoteHandle {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+    }
+}
+
+fn sleep_unless_stopped(wait: Duration, stop: &AtomicBool) {
+    let deadline = Instant::now() + wait;
+    while !stop.load(Ordering::SeqCst) {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            break;
+        }
+        std::thread::sleep(left.min(SLEEP_SLICE));
+    }
+}
+
+/// Refuses every request once the worker is stopped, also mid-cycle.
+struct Stoppable {
+    inner: Box<dyn Relay>,
+    stop: Arc<AtomicBool>,
+}
+
+impl Stoppable {
+    fn check(&self) -> Result<(), RelayError> {
+        if self.stop.load(Ordering::SeqCst) {
+            Err(RelayError::Other("stopped".into()))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl Relay for Stoppable {
+    fn get(&mut self, box_id: &str, after: u64) -> Result<GetReply, RelayError> {
+        self.check()?;
+        self.inner.get(box_id, after)
+    }
+
+    fn put(&mut self, box_id: &str, blob: &str) -> Result<(), RelayError> {
+        self.check()?;
+        self.inner.put(box_id, blob)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::remote::protocol::{ActionInfo, DeviceInfo, RemoteAction};
+    use std::collections::HashMap;
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::mpsc::{channel, RecvTimeoutError};
+    use std::sync::Mutex;
+
+    #[derive(Default)]
+    struct Shared {
+        boxes: HashMap<String, Vec<(u64, String)>>,
+        next_id: u64,
+        errors: VecDeque<RelayError>,
+        poll: Option<PollHint>,
+        gets: Vec<(String, u64)>,
+        puts: Vec<(String, String)>,
+    }
+
+    impl Shared {
+        fn insert(&mut self, box_id: &str, blob: String) {
+            self.next_id += 1;
+            let id = self.next_id;
+            self.boxes
+                .entry(box_id.to_string())
+                .or_default()
+                .push((id, blob));
+        }
+    }
+
+    /// In-memory relay with the same `get`/`put` semantics as `api.php`.
+    #[derive(Default)]
+    struct FakeRelay {
+        shared: Arc<Mutex<Shared>>,
+        request_seen: Option<Sender<()>>,
+        dropped: Option<Sender<()>>,
+    }
+
+    impl Drop for FakeRelay {
+        fn drop(&mut self) {
+            if let Some(tx) = &self.dropped {
+                let _ = tx.send(());
+            }
+        }
+    }
+
+    impl Relay for FakeRelay {
+        fn get(&mut self, box_id: &str, after: u64) -> Result<GetReply, RelayError> {
+            if let Some(tx) = &self.request_seen {
+                let _ = tx.send(());
+            }
+            let mut shared = self.shared.lock().unwrap();
+            shared.gets.push((box_id.to_string(), after));
+            if let Some(error) = shared.errors.pop_front() {
+                return Err(error);
+            }
+            let msgs: Vec<(u64, String)> = shared
+                .boxes
+                .get(box_id)
+                .map(|m| m.iter().filter(|(id, _)| *id > after).cloned().collect())
+                .unwrap_or_default();
+            let last = msgs.last().map_or(after, |(id, _)| *id);
+            Ok(GetReply {
+                msgs,
+                last,
+                poll: shared.poll.unwrap_or_default(),
+            })
+        }
+
+        fn put(&mut self, box_id: &str, blob: &str) -> Result<(), RelayError> {
+            if let Some(tx) = &self.request_seen {
+                let _ = tx.send(());
+            }
+            let mut shared = self.shared.lock().unwrap();
+            shared.puts.push((box_id.to_string(), blob.to_string()));
+            shared.insert(box_id, blob.to_string());
+            Ok(())
+        }
+    }
+
+    struct Harness {
+        state: WorkerState,
+        relay: FakeRelay,
+        keys: Keys,
+        events: Receiver<WorkerEvent>,
+        updates: Sender<AppUpdate>,
+        wakes: Arc<AtomicUsize>,
+        t0: Instant,
+    }
+
+    fn harness() -> Harness {
+        let secret = Secret::generate();
+        let keys = Keys::derive(&secret);
+        let (event_tx, events) = channel();
+        let (updates, update_rx) = channel();
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let counter = wakes.clone();
+        let state = WorkerState::new(
+            &secret,
+            event_tx,
+            update_rx,
+            Box::new(move || {
+                counter.fetch_add(1, Ordering::SeqCst);
+            }),
+        );
+        Harness {
+            state,
+            relay: FakeRelay::default(),
+            keys,
+            events,
+            updates,
+            wakes,
+            t0: Instant::now(),
+        }
+    }
+
+    fn state_message(busy: bool) -> StateMessage {
+        StateMessage {
+            t: "state".into(),
+            s: String::new(),
+            q: 0,
+            time: 0,
+            ver: String::new(),
+            proto: 0,
+            ch: String::new(),
+            device: DeviceInfo {
+                connected: true,
+                name: "127.0.0.1:16384".into(),
+            },
+            busy,
+            action: None,
+            daily: None,
+            actions: vec![ActionInfo {
+                id: "daily".into(),
+                label: "Daily".into(),
+            }],
+            log: Vec::new(),
+            acks: Vec::new(),
+        }
+    }
+
+    fn line(n: u64) -> LogLine {
+        LogLine {
+            n,
+            time: "12:00:00".into(),
+            text: format!("line {n}"),
+        }
+    }
+
+    impl Harness {
+        fn at(&self, secs: u64) -> Instant {
+            self.t0 + Duration::from_secs(secs)
+        }
+
+        fn run(&mut self, secs: u64) -> Duration {
+            let now = self.at(secs);
+            run_once(&mut self.state, &mut self.relay, now)
+        }
+
+        fn phone_sends(&self, json: &str) {
+            let blob = self.keys.seal(Direction::ToPc, json.as_bytes());
+            self.relay
+                .shared
+                .lock()
+                .unwrap()
+                .insert(&self.keys.box_to_pc, blob);
+        }
+
+        fn insert_raw(&self, blob: String) {
+            self.relay
+                .shared
+                .lock()
+                .unwrap()
+                .insert(&self.keys.box_to_pc, blob);
+        }
+
+        fn watch(&self, log_after: i64) {
+            self.phone_sends(&format!(
+                r#"{{"t":"watch","dev":"7F3A","log_after":{log_after}}}"#
+            ));
+        }
+
+        /// Decrypted messages the PC put to `to-phone`, in order.
+        fn published(&self) -> Vec<serde_json::Value> {
+            self.relay
+                .shared
+                .lock()
+                .unwrap()
+                .puts
+                .iter()
+                .filter(|(b, _)| *b == self.keys.box_to_phone)
+                .map(|(_, blob)| {
+                    let plain = self.keys.open(Direction::ToPhone, blob).expect("opens");
+                    serde_json::from_slice(&plain).unwrap()
+                })
+                .collect()
+        }
+
+        fn commands(&self) -> Vec<(String, RemoteCommand)> {
+            self.events
+                .try_iter()
+                .filter_map(|e| match e {
+                    WorkerEvent::Command { dev, command, .. } => Some((dev, command)),
+                    WorkerEvent::Status(_) => None,
+                })
+                .collect()
+        }
+
+        fn statuses(&self) -> Vec<RemoteStatus> {
+            self.events
+                .try_iter()
+                .filter_map(|e| match e {
+                    WorkerEvent::Status(s) => Some(s),
+                    WorkerEvent::Command { .. } => None,
+                })
+                .collect()
+        }
+
+        fn fail_next(&self, errors: impl IntoIterator<Item = RelayError>) {
+            self.relay.shared.lock().unwrap().errors.extend(errors);
+        }
+    }
+
+    fn start_json(id: u8, ch: &str) -> String {
+        format!(
+            r#"{{"t":"start","id":"{}","ch":"{ch}","dev":"7F3A","a":"daily"}}"#,
+            URL_SAFE_NO_PAD.encode([id; 16])
+        )
+    }
+
+    /// Watches once and returns the challenge from the published state.
+    fn current_challenge(h: &mut Harness, secs: u64) -> String {
+        h.updates
+            .send(AppUpdate::State(state_message(false)))
+            .unwrap();
+        h.watch(-1);
+        h.run(secs);
+        let published = h.published();
+        published.last().expect("state published")["ch"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    }
+
+    #[test]
+    fn delivers_valid_command_and_wakes_app() {
+        let mut h = harness();
+        let ch = current_challenge(&mut h, 0);
+        let wakes_before = h.wakes.load(Ordering::SeqCst);
+        h.phone_sends(&start_json(1, &ch));
+        h.run(1);
+        assert_eq!(
+            h.commands(),
+            vec![(
+                "7F3A".to_string(),
+                RemoteCommand::Start(RemoteAction::Daily)
+            )]
+        );
+        assert!(h.wakes.load(Ordering::SeqCst) > wakes_before);
+    }
+
+    #[test]
+    fn replayed_command_is_forwarded_once() {
+        let mut h = harness();
+        let ch = current_challenge(&mut h, 0);
+        h.phone_sends(&start_json(1, &ch));
+        h.phone_sends(&start_json(1, &ch));
+        h.run(1);
+        assert_eq!(h.commands().len(), 1);
+    }
+
+    #[test]
+    fn command_without_valid_challenge_is_dropped() {
+        let mut h = harness();
+        current_challenge(&mut h, 0);
+        h.phone_sends(&start_json(1, "not-the-challenge"));
+        h.run(1);
+        assert!(h.commands().is_empty());
+    }
+
+    #[test]
+    fn drops_forged_blob_silently() {
+        let mut h = harness();
+        let other = Keys::derive(&Secret::generate());
+        h.insert_raw("AAAA".into());
+        h.insert_raw(other.seal(Direction::ToPc, br#"{"t":"stop","dev":"7F3A"}"#));
+        // Right key, wrong direction.
+        h.insert_raw(
+            h.keys
+                .seal(Direction::ToPhone, br#"{"t":"watch","dev":"7F3A"}"#),
+        );
+        h.run(0);
+        assert!(h.commands().is_empty());
+        assert!(h.published().is_empty());
+        // The cursor moved past the forged blobs.
+        h.run(15);
+        let gets = h.relay.shared.lock().unwrap().gets.clone();
+        assert_eq!(gets[0], (h.keys.box_to_pc.clone(), 0));
+        assert_eq!(gets[1], (h.keys.box_to_pc.clone(), 3));
+    }
+
+    #[test]
+    fn publishes_only_while_watched() {
+        let mut h = harness();
+        h.updates
+            .send(AppUpdate::State(state_message(false)))
+            .unwrap();
+        h.run(0);
+        assert!(h.published().is_empty(), "nobody watches yet");
+
+        h.watch(-1);
+        h.run(1);
+        assert_eq!(h.published().len(), 1);
+
+        // Unchanged state: no message before the heartbeat is due.
+        h.run(5);
+        assert_eq!(h.published().len(), 1);
+        h.run(11);
+        assert_eq!(h.published().len(), 2, "heartbeat after 10 s");
+
+        // Changed state goes out, at most once per second.
+        h.updates
+            .send(AppUpdate::State(state_message(true)))
+            .unwrap();
+        h.run(12);
+        assert_eq!(h.published().len(), 3);
+        h.updates
+            .send(AppUpdate::State(state_message(false)))
+            .unwrap();
+        h.run(12);
+        assert_eq!(h.published().len(), 3, "rate limited");
+        h.run(13);
+        assert_eq!(h.published().len(), 4);
+
+        // 60 s after the last watch: silence, even when the state changes.
+        h.run(61);
+        let count = h.published().len();
+        h.updates
+            .send(AppUpdate::State(state_message(true)))
+            .unwrap();
+        h.run(62);
+        h.run(80);
+        assert_eq!(h.published().len(), count);
+
+        let published = h.published();
+        let qs: Vec<u64> = published.iter().map(|m| m["q"].as_u64().unwrap()).collect();
+        assert!(qs.windows(2).all(|w| w[1] > w[0]), "q increases: {qs:?}");
+        let s = published[0]["s"].as_str().unwrap();
+        assert!(!s.is_empty());
+        assert!(published.iter().all(|m| m["s"] == s));
+        assert_eq!(published[0]["ver"], VERSION);
+        assert_eq!(published[0]["proto"], PROTO);
+        assert!(published[0]["time"].as_u64().unwrap() > 0);
+    }
+
+    #[test]
+    fn watch_catch_up_sends_missing_log_lines_and_acks() {
+        let mut h = harness();
+        h.updates
+            .send(AppUpdate::State(state_message(false)))
+            .unwrap();
+        h.updates
+            .send(AppUpdate::Log((0..10).map(line).collect()))
+            .unwrap();
+        h.updates
+            .send(AppUpdate::Ack(Ack {
+                id: "abc".into(),
+                ok: true,
+                msg: String::new(),
+            }))
+            .unwrap();
+        h.run(0);
+        h.watch(4);
+        h.run(1);
+        let published = h.published();
+        let ns: Vec<u64> = published[0]["log"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| l["n"].as_u64().unwrap())
+            .collect();
+        assert_eq!(ns, vec![5, 6, 7, 8, 9]);
+        assert_eq!(published[0]["acks"][0]["id"], "abc");
+
+        // New lines follow with the next state message; acks are not repeated.
+        h.updates.send(AppUpdate::Log(vec![line(10)])).unwrap();
+        h.run(3);
+        let published = h.published();
+        assert_eq!(published.len(), 2);
+        assert_eq!(published[1]["log"][0]["n"], 10);
+        assert_eq!(published[1]["log"].as_array().unwrap().len(), 1);
+        assert!(published[1]["acks"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn log_ring_keeps_last_300_lines() {
+        let mut h = harness();
+        h.updates
+            .send(AppUpdate::State(state_message(false)))
+            .unwrap();
+        h.updates
+            .send(AppUpdate::Log((0..400).map(line).collect()))
+            .unwrap();
+        h.watch(-1);
+        h.run(0);
+        let ns: Vec<u64> = h
+            .published()
+            .iter()
+            .flat_map(|m| m["log"].as_array().unwrap().clone())
+            .map(|l| l["n"].as_u64().unwrap())
+            .collect();
+        assert_eq!(ns, (100..400).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn answers_last_daily_request() {
+        let mut h = harness();
+        h.phone_sends(r#"{"t":"last_daily","dev":"7F3A"}"#);
+        h.run(0);
+        assert!(h.published().is_empty(), "nothing to answer yet");
+
+        h.updates
+            .send(AppUpdate::LastDaily(LastDailyMessage {
+                t: "last_daily".into(),
+                s: String::new(),
+                q: 0,
+                time: 0,
+                ver: String::new(),
+                proto: 0,
+                result: None,
+            }))
+            .unwrap();
+        h.phone_sends(r#"{"t":"last_daily","dev":"7F3A"}"#);
+        h.run(1);
+        let published = h.published();
+        assert_eq!(published.len(), 1);
+        assert_eq!(published[0]["t"], "last_daily");
+        assert!(!published[0]["s"].as_str().unwrap().is_empty());
+        assert!(h.commands().is_empty(), "handled inside the worker");
+    }
+
+    #[test]
+    fn phone_seen_is_reported() {
+        let mut h = harness();
+        h.watch(-1);
+        h.run(0);
+        let seen = h.statuses().into_iter().any(|s| {
+            matches!(s, RemoteStatus::Ok { phone_seen: Some((dev, at)) } if dev == "7F3A" && at == h.at(0))
+        });
+        assert!(seen);
+    }
+
+    #[test]
+    fn uses_poll_hint_idle_and_active() {
+        let mut h = harness();
+        h.relay.shared.lock().unwrap().poll = Some(PollHint::clamped(
+            Duration::from_secs(20),
+            Duration::from_secs(3),
+        ));
+        assert_eq!(h.run(0), Duration::from_secs(20));
+        h.watch(-1);
+        assert_eq!(h.run(1), Duration::from_secs(3));
+        assert_eq!(h.run(30), Duration::from_secs(3));
+        assert_eq!(h.run(62), Duration::from_secs(20));
+    }
+
+    #[test]
+    fn backs_off_on_503_and_resumes() {
+        let mut h = harness();
+        h.fail_next(std::iter::repeat_n(
+            RelayError::Unavailable(Duration::ZERO),
+            7,
+        ));
+        let waits: Vec<u64> = (0..7).map(|i| h.run(i).as_secs()).collect();
+        assert_eq!(waits, vec![2, 4, 8, 16, 32, 60, 60]);
+        assert!(h
+            .statuses()
+            .iter()
+            .any(|s| matches!(s, RemoteStatus::Backoff { .. })));
+
+        assert_eq!(h.run(100), PollHint::default().idle);
+        assert!(h
+            .statuses()
+            .iter()
+            .any(|s| matches!(s, RemoteStatus::Ok { .. })));
+
+        h.fail_next([RelayError::Other("timeout".into())]);
+        assert_eq!(h.run(200), Duration::from_secs(2), "reset after success");
+    }
+
+    #[test]
+    fn honours_retry_after_on_429() {
+        let mut h = harness();
+        h.fail_next([
+            RelayError::RateLimited(Duration::from_secs(45)),
+            RelayError::RateLimited(Duration::from_secs(1)),
+        ]);
+        assert_eq!(h.run(0), Duration::from_secs(45));
+        assert_eq!(
+            h.run(45),
+            Duration::from_secs(4),
+            "backoff wins when larger"
+        );
+        match h.statuses().first() {
+            Some(RemoteStatus::Backoff { until, .. }) => {
+                assert_eq!(*until, h.at(45));
+            }
+            other => panic!("expected backoff status, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn no_requests_after_stop() {
+        let (seen_tx, seen_rx) = channel();
+        let (dropped_tx, dropped_rx) = channel();
+        let relay = FakeRelay {
+            request_seen: Some(seen_tx),
+            dropped: Some(dropped_tx),
+            shared: Arc::default(),
+        };
+        let shared = relay.shared.clone();
+        let handle = RemoteHandle::start(Secret::generate(), Box::new(relay), || {});
+        seen_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("first poll");
+        handle.stop();
+        // The thread ends and drops the relay without another request.
+        assert_eq!(
+            dropped_rx.recv_timeout(Duration::from_secs(5)),
+            Ok(()),
+            "worker thread ended"
+        );
+        assert_eq!(shared.lock().unwrap().gets.len(), 1);
+        assert_eq!(
+            seen_rx.recv_timeout(Duration::from_millis(1)),
+            Err(RecvTimeoutError::Disconnected)
+        );
+    }
+}
