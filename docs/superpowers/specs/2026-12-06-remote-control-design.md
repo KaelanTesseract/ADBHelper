@@ -1,6 +1,6 @@
 # Remote Control (Fernsteuerung) – Design
 
-Status: 2026-12-06, draft for approval. Builds on v0.7.5 (`main`).
+Status: 2026-12-06, approved by Dennis. Builds on v0.7.5 (`main`). The questions in §13 are still open; the start values stand until they are answered.
 
 Calls made while writing this document (not decided by Dennis) are marked **[call]**.
 
