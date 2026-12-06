@@ -232,7 +232,7 @@ Cache-Control: no-store
 ### 9.3 Behaviour
 
 - Polls `to-phone` every 1 s while the page is visible (Page Visibility API); stops when hidden; sends `watch` on becoming visible and every 20 s.
-- Shows: connection line ("ADBHelper 0.8.0 · updated 2 s ago" or "No answer from ADBHelper for 30 s – is it running with remote control on? Was a new code generated?"), emulator status, running action and Daily step, Start buttons (from `actions`) and Stop, live log (auto-scroll, last 300 lines), last Daily result.
+- Shows: connection line ("ADBHelper 0.8.0 · updated 2 s ago" or "No answer from ADBHelper for 45 s – is it running with remote control on? Was a new code generated?"), emulator status, running action and Daily step, Start buttons (from `actions`) and Stop, live log (auto-scroll, last 300 lines), last Daily result.
 - Start/Stop buttons are disabled until a fresh `state` (with challenge) has arrived; after a click they wait for the ack (timeout 15 s → "No confirmation").
 - If `proto` is newer than the page knows: "Please reload the page"; if older: "Please update ADBHelper".
 
@@ -302,13 +302,13 @@ The constants sit at the top of `api.php`. Without IPs, a flood of random mailbo
 
 ### 10.6 Load
 
-- **[call] Server-side poll hint:** every `get` response carries `"poll": {"idle": 5, "active": 1}` (seconds). ADBHelper and the page use these values, clamped to 1–60 s idle and 1–10 s active. So Dennis can slow all clients down by editing one constant on the server, without a release.
+- **[call] Server-side poll hint:** every `get` response carries `"poll": {"idle": 15, "active": 1}` (seconds). ADBHelper and the page use these values, clamped to 1–60 s idle and 1–10 s active. So Dennis can slow all clients down by editing one constant on the server, without a release.
 
-Per user with remote control on: PC idle 0.2 req/s (polls `to-pc` every 5 s while nobody watches, every 1 s for 60 s after a `watch`), plus about 2 req/s while a phone is watching (PC get+put, phone get). **[call]** The 5 s idle poll means a phone's first `watch` can take up to 5 s to "wake" the PC; afterwards everything runs at ~1 s.
+Per user with remote control on: PC idle ~0.07 req/s (polls `to-pc` every 15 s while nobody watches, see §13, every 1 s for 60 s after a `watch`), plus about 2 req/s while a phone is watching (PC get+put, phone get). **[call]** The 15 s idle poll means a phone's first `watch` can take up to 15 s to "wake" the PC; afterwards everything runs at ~1 s.
 
 ## 11. Privacy text (section for the privacy policy on dennis-guse.de)
 
-Draft in German, as the site's privacy policy is German; the sentence in brackets depends on §13 question 1.
+Draft in German, as the site's privacy policy is German; the sentence in brackets is defined in §13.
 
 > **Fernsteuerung von ADBHelper**
 >
@@ -316,7 +316,7 @@ Draft in German, as the site's privacy policy is German; the sentence in bracket
 >
 > Die Nachrichten sind Ende-zu-Ende verschlüsselt. Der Schlüssel wird ausschließlich auf Ihrem PC erzeugt und gelangt über den QR-Code direkt auf Ihr Smartphone; er wird nie an diesen Server übertragen. Wir können den Inhalt der Nachrichten deshalb nicht lesen.
 >
-> Das Relay speichert ausschließlich die verschlüsselten Nachrichten, eine aus dem Schlüssel abgeleitete und zusätzlich gehashte Postfachkennung sowie den Zeitpunkt des Eingangs. Jede Nachricht wird spätestens nach 5 Minuten gelöscht. Das Relay speichert keine IP-Adressen, setzt keine Cookies und kennt keine Benutzerkonten. [Hinweis zu den Server-Logdateien des Hosters, falls zutreffend.]
+> Das Relay speichert ausschließlich die verschlüsselten Nachrichten, eine aus dem Schlüssel abgeleitete und zusätzlich gehashte Postfachkennung sowie den Zeitpunkt des Eingangs. Jede Nachricht wird spätestens nach 5 Minuten gelöscht. Das Relay speichert keine IP-Adressen, setzt keine Cookies und kennt keine Benutzerkonten. [Hoster-Satz aus §13, entfällt, wenn die Protokollierung abgeschaltet ist.]
 >
 > Die Webseite der Fernsteuerung speichert den Schlüssel im lokalen Speicher Ihres Browsers (localStorage), damit Sie die Verbindung nicht bei jedem Aufruf neu herstellen müssen. Diese Speicherung ist für die von Ihnen ausdrücklich gewünschte Funktion unbedingt erforderlich (§ 25 Abs. 2 Nr. 2 TDDDG). Mit „Diesen PC vergessen" auf der Seite löschen Sie ihn.
 >
@@ -342,14 +342,20 @@ The English README/wiki gets a short matching explanation (no legal text).
 | **Attack on the PC through the relay** | – | Outbound HTTPS only, no listener; fixed relay URL; response size cap; parse only after AEAD verification; typed enum; no phone string reaches a path, shell, ADB or settings | None known. |
 | **Network observer / TLS** | Metadata (that a PC talks to dennis-guse.de) | HTTPS only (rustls, webpki roots), content E2E anyway | Metadata visible to the ISP, like any website. |
 
-## 13. Open questions for Dennis
+## 13. Hosting facts and decisions after the builder check
 
-Raised by the builder check; answers go here and into §10/§11.
+Dennis could not answer the two hosting questions (load limits, access logs); the database does not exist yet. What was found (2026-12-06):
 
-1. **Load on the webspace:** roughly how many users will switch this on, and what are the webspace.bz plan's limits (PHP workers, MySQL connections/size, rules on API-style traffic)? Does the MySQL database exist yet? Answer sets the start values in §10.5/§10.6 and whether v1 starts as an opt-in beta.
-2. **Hoster access logs:** does webspace.bz log requests (IP, time, user agent) for `dennis-guse.de`, for how long, and can it be switched off or shortened for `/adbhelper/remote/`? Answer decides the bracketed sentence in §11.
+- `webspace.bz` shows only a Froxlor 2.3.16 login; no own Impressum, AGB, privacy policy or FAQ was found. A similarly named provider, webspace-verkauf.de, states in its FAQ that access logs contain the IP, that the IP's last octet is zeroed after 24 hours, and that logs are deleted after at most 7 days; it is **not confirmed** that this is the same company.
+- No numeric limits (PHP workers, DB connections, CPU) were found. The webspace-verkauf.de AGB only require "fair use" and forbid scripts that disturb the server.
 
-Process (not questions): `config.php` with the DB login is created by Dennis on the server; the privacy text in §11 is delivered as text and goes live only with Dennis's OK.
+Decisions **[call]**, since the facts stay unknown:
+
+1. **Assume the host logs every request with IP.** The relay design already keeps mailbox IDs out of URLs (POST body only), so such logs contain only IP, time and `api.php`. The privacy text gets the hoster sentence in its general form (below); before go-live Dennis checks in the Froxlor panel whether logging for the domain can be switched off, and if so the sentence is dropped.
+2. **Conservative start values:** idle poll **15 s** instead of 5 s (a phone's first contact can take up to 15 s), global read cap 30 000/min, plus a **server kill switch**: a constant `RELAY_ENABLED` in `config.php`; when false every request returns `503` with `Retry-After: 300`, and clients back off. Together with the poll hint (§10.6) this lets Dennis throttle or stop the load without a release.
+3. **The database is created by Dennis** in the hosting panel; `config.php` with its login is written on the server only. The relay README carries a step-by-step checklist.
+
+Hoster sentence for §11: *„Beim Aufruf dieser Website verarbeitet unser Hosting-Anbieter technisch bedingt Ihre IP-Adresse und speichert sie in Server-Logdateien; auf Inhalt und Dauer dieser Protokollierung haben wir nur eingeschränkten Einfluss. Die Postfachkennung und der Inhalt der Nachrichten werden nicht protokolliert.“*
 
 ## 14. Out of scope
 
