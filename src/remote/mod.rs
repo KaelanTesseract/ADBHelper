@@ -15,3 +15,5 @@ pub mod relay;
 // used by the app (next tasks)
 #[allow(dead_code)]
 pub mod worker;
+
+pub mod secret_store;

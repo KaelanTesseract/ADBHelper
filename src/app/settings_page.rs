@@ -134,6 +134,8 @@ impl PlayerApp {
         ui.add_space(SpaceTokens::MD);
         self.show_hero_database(ui);
         ui.add_space(SpaceTokens::MD);
+        self.show_remote_settings(ui);
+        ui.add_space(SpaceTokens::MD);
         card(ui, |ui| {
             ui.strong(tr!("app-settings-page-app-updates"));
             ui.label(format!("ADBHelper {}", updater::VERSION));

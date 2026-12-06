@@ -40,7 +40,6 @@ impl PlayerApp {
     ///
     /// The worker gets the log lines and the last Daily kept so far; the state
     /// follows with the next `handle_remote`.
-    #[allow(dead_code)] // called by the remote settings switch (next task)
     pub(super) fn attach_remote(&mut self, handle: RemoteHandle) {
         if !self.remote_log.is_empty() {
             let _ = handle
@@ -58,7 +57,6 @@ impl PlayerApp {
     }
 
     /// Stops the worker; nothing is sent any more.
-    #[allow(dead_code)] // called by the remote settings switch (next task)
     pub(super) fn detach_remote(&mut self) {
         if let Some(handle) = self.remote.take() {
             handle.stop();
@@ -73,7 +71,18 @@ impl PlayerApp {
         let Some(remote) = &self.remote else {
             return;
         };
-        let events: Vec<WorkerEvent> = remote.events.try_iter().collect();
+        let mut events = Vec::new();
+        let mut died = false;
+        loop {
+            match remote.events.try_recv() {
+                Ok(event) => events.push(event),
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    died = true;
+                    break;
+                }
+            }
+        }
         for event in events {
             match event {
                 WorkerEvent::Status(status) => self.remote_status = status,
@@ -83,6 +92,10 @@ impl PlayerApp {
                     }
                 }
             }
+        }
+        if died {
+            self.remote_worker_died();
+            return;
         }
         let state = self.remote_state();
         if self.remote_sent_state.as_ref() != Some(&state) {
@@ -312,6 +325,22 @@ mod tests {
         let (handle, events, updates) = RemoteHandle::detached();
         app.attach_remote(handle);
         (app, events, updates)
+    }
+
+    #[test]
+    fn a_dead_worker_switches_remote_off_once() {
+        let (mut app, events, _updates) = attached();
+        app.remote_enabled = true;
+        events
+            .send(WorkerEvent::Status(RemoteStatus::Ok { phone_seen: None }))
+            .unwrap();
+        drop(events);
+        app.handle_remote();
+        assert!(app.remote.is_none(), "the dead worker is dropped");
+        assert!(!app.remote_enabled, "and not restarted");
+        let logs = app.logs.len();
+        app.handle_remote();
+        assert_eq!(app.logs.len(), logs, "reported once");
     }
 
     fn send(events: &Sender<WorkerEvent>, command: RemoteCommand) {

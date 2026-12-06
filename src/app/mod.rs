@@ -14,6 +14,7 @@ mod fishing_warning;
 mod hero_box;
 mod install_migration;
 mod remote_bridge;
+mod remote_settings;
 mod run;
 mod saved_settings;
 mod settings_page;
@@ -280,7 +281,6 @@ pub struct PlayerApp {
     /// The remote worker while remote control is on (started by Settings).
     remote: Option<RemoteHandle>,
     /// Last status the worker reported, for the settings page.
-    #[allow(dead_code)] // shown by the remote settings (next task)
     remote_status: RemoteStatus,
     /// The state last sent to the worker; `None` sends the next one at once.
     remote_sent_state: Option<StateMessage>,
@@ -290,6 +290,10 @@ pub struct PlayerApp {
     remote_log: VecDeque<LogLine>,
     /// Result of the last Daily of this session.
     last_daily: Option<LastDailyMessage>,
+    /// The Settings switch; saved in `settings.json`, the secret is not.
+    remote_enabled: bool,
+    /// QR code, link and confirm state of the remote settings.
+    remote_ui: remote_settings::RemoteUi,
 }
 
 /// When heroes.json was last written, if it exists and can be read.
@@ -401,6 +405,8 @@ impl PlayerApp {
             log_counter: 0,
             remote_log: VecDeque::new(),
             last_daily: None,
+            remote_enabled: false,
+            remote_ui: remote_settings::RemoteUi::default(),
         };
         app.log(format!(
             "ADBHelper {} · {}",
@@ -413,6 +419,10 @@ impl PlayerApp {
             Err(error) => app.log(tr!("app-settings-could-not-be-loaded", error = error)),
         }
         app.saved_settings = saved_settings::SavedSettings::from_app(&app);
+        if app.remote_enabled {
+            // Keeps the phone working across restarts.
+            app.start_remote(&context.egui_ctx);
+        }
         app.refresh_devices();
         // A copy without pictures (a single EXE) loads those of its release once.
         if crate::assets::find("assets.json").is_none() {
@@ -520,6 +530,8 @@ impl PlayerApp {
             log_counter: 0,
             remote_log: VecDeque::new(),
             last_daily: None,
+            remote_enabled: false,
+            remote_ui: remote_settings::RemoteUi::default(),
         }
     }
 
@@ -892,6 +904,10 @@ impl eframe::App for PlayerApp {
                                             &tr!("app-connected-serial", serial = serial),
                                             true,
                                         );
+                                        ui.add_space(SpaceTokens::MD);
+                                    }
+                                    if self.remote.is_some() {
+                                        status_badge(ui, tr!("remote-indicator"), true);
                                         ui.add_space(SpaceTokens::MD);
                                     }
                                     let drag = ui.allocate_response(
