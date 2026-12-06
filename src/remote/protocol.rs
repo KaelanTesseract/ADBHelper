@@ -169,22 +169,33 @@ impl ReplayGuard {
         }
     }
 
+    /// The challenge to publish. Call `rotate_if_due(now)` first so it is fresh.
     pub fn current(&self) -> &str {
         &self.current
     }
 
-    /// Rotates the challenge when 30 s have passed since the last rotation (once per call).
+    /// Rotates the challenge per elapsed 30 s period. After two or more periods
+    /// (an idle gap) every old challenge and seen id is dropped. The caller must
+    /// call this before publishing `current()`.
     pub fn rotate_if_due(&mut self, now: Instant) {
         let Some(last) = self.rotated_at else {
             self.rotated_at = Some(now);
             return;
         };
-        if now.saturating_duration_since(last) < CHALLENGE_ROTATION {
+        let periods = now.saturating_duration_since(last).as_secs() / CHALLENGE_ROTATION.as_secs();
+        if periods == 0 {
             return;
         }
         let fresh = new_challenge(&self.rng);
-        self.previous = Some(std::mem::replace(&mut self.current, fresh));
-        self.seen_previous = std::mem::take(&mut self.seen_current);
+        if periods == 1 {
+            self.previous = Some(std::mem::replace(&mut self.current, fresh));
+            self.seen_previous = std::mem::take(&mut self.seen_current);
+        } else {
+            self.current = fresh;
+            self.previous = None;
+            self.seen_current.clear();
+            self.seen_previous.clear();
+        }
         self.rotated_at = Some(now);
     }
 
@@ -331,14 +342,30 @@ pub fn split_state(base: StateMessage, log: &[LogLine], limit: usize) -> Vec<Sta
         ..base
     };
     // Slack for the `q` counter growing by a few digits.
-    let base_len = serde_json::to_vec(&head).map_or(0, |v| v.len()) + 20;
+    let base_len = serde_json::to_vec(&head).expect("serializable").len() + 20;
     let acks = std::mem::take(&mut head.acks);
-    let acks_len = serde_json::to_vec(&acks).map_or(0, |v| v.len());
+    let acks_len = serde_json::to_vec(&acks).expect("serializable").len();
 
     let mut groups: Vec<Vec<LogLine>> = vec![Vec::new()];
     let mut size = base_len + acks_len;
     for line in log {
-        let len = serde_json::to_vec(line).map_or(0, |v| v.len()) + 1;
+        let mut line = line.clone();
+        let mut len = serde_json::to_vec(&line).expect("serializable").len() + 1;
+        let max_line = limit.saturating_sub(base_len + acks_len);
+        while len > max_line && !line.text.is_empty() {
+            // Over-long line: cut its text on a char boundary and mark it.
+            let target = line.text.len().saturating_sub((len - max_line).max(4));
+            let mut cut = target.min(line.text.len().saturating_sub(1));
+            while !line.text.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            line.text.truncate(cut);
+            line.text.push('\u{2026}');
+            len = serde_json::to_vec(&line).expect("serializable").len() + 1;
+            if len > max_line {
+                line.text.pop();
+            }
+        }
         let group = groups.last_mut().expect("at least one group");
         if !group.is_empty() && size + len > limit {
             groups.push(Vec::new());
@@ -493,6 +520,18 @@ mod tests {
     }
 
     #[test]
+    fn idle_gap_drops_old_challenges() {
+        let t0 = Instant::now();
+        let mut g = ReplayGuard::new();
+        g.rotate_if_due(t0);
+        let c0 = g.current().to_string();
+        assert!(!g.accept(&start_cmd(1, &c0), t0 + Duration::from_secs(95)));
+        let c1 = g.current().to_string();
+        assert_ne!(c0, c1);
+        assert!(g.accept(&start_cmd(2, &c1), t0 + Duration::from_secs(95)));
+    }
+
+    #[test]
     fn duplicate_command_id_is_rejected() {
         let t0 = Instant::now();
         let mut g = ReplayGuard::new();
@@ -585,5 +624,44 @@ mod tests {
         assert_eq!(seen, (0..300).collect::<Vec<u64>>());
         assert_eq!(parts[0].acks.len(), 1);
         assert!(parts[1..].iter().all(|p| p.acks.is_empty()));
+    }
+
+    #[test]
+    fn oversized_log_line_is_truncated() {
+        let line = LogLine {
+            n: 7,
+            time: "12:00:00".into(),
+            text: "\u{e4}".repeat(20_000),
+        };
+        let base = StateMessage {
+            t: "state".into(),
+            s: "s".into(),
+            q: 1,
+            time: 0,
+            ver: "0".into(),
+            proto: PROTO,
+            ch: "c".into(),
+            device: DeviceInfo {
+                connected: false,
+                name: String::new(),
+            },
+            busy: false,
+            action: None,
+            daily: None,
+            actions: Vec::new(),
+            log: Vec::new(),
+            acks: Vec::new(),
+        };
+        let parts = split_state(base, &[line], MAX_OUTGOING_PLAINTEXT);
+        let keys = Keys::derive(&Secret::generate());
+        let all: Vec<&LogLine> = parts.iter().flat_map(|p| p.log.iter()).collect();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].n, 7);
+        assert!(all[0].text.ends_with('\u{2026}') && all[0].text.len() < 20_000);
+        for p in &parts {
+            let json = serde_json::to_vec(p).unwrap();
+            assert!(json.len() <= MAX_OUTGOING_PLAINTEXT);
+            assert!(keys.seal(Direction::ToPhone, &json).len() < MAX_BLOB_CHARS);
+        }
     }
 }
