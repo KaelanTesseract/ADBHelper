@@ -1,0 +1,5 @@
+//! Remote control: phone talks to the PC through an end-to-end encrypted relay.
+
+// used by the remote worker (next tasks)
+#[allow(dead_code)]
+pub mod crypto;

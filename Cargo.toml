@@ -30,6 +30,9 @@ unic-langid = "=0.9.6"
 minisign-verify = "=0.3.0"
 # Reads the signed picture package ADBHelper-Assets.tar; MIT OR Apache-2.0.
 tar = { version = "0.4", default-features = false }
+# End-to-end encryption for remote control (HKDF, AES-256-GCM); already in the tree via rustls.
+ring = "0.17"
+base64 = "0.23"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Registry", "Win32_Security_Credentials", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole"] }

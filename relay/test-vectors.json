@@ -1,0 +1,10 @@
+{
+  "secret": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+  "box_to_pc": "zTpwbZrYMhXxNfU4kJtkIoiX3xNkpCr17TCKxnQkjkQ",
+  "box_to_phone": "19ECvRoRB4SKhEoiU4_-qPUCfuY07MNvB5eFrFVdSOI",
+  "key_to_pc_hex": "2695da4ec2952874f8e66a1a944179d51ffdc87dd1e95df58d209365010be1e3",
+  "key_to_phone_hex": "e378ed722b645cfb055ab5f315394249417d4ba7bdbf08064e0fb4eb1afe90a4",
+  "nonce_hex": "000102030405060708090a0b",
+  "plaintext": "{\"hello\":\"pc\"}",
+  "blob_to_pc": "AQABAgMEBQYHCAkKC6yeY5hLup-O01FsaAu7NDrATPzn24gck593srTD5g"
+}
