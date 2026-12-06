@@ -404,6 +404,20 @@ impl RemoteHandle {
     pub fn stop(self) {
         self.stop.store(true, Ordering::SeqCst);
     }
+
+    /// A handle without a thread, for app tests: the test plays the worker
+    /// with the returned event sender and update receiver.
+    #[cfg(test)]
+    pub fn detached() -> (RemoteHandle, Sender<WorkerEvent>, Receiver<AppUpdate>) {
+        let (event_tx, events) = std::sync::mpsc::channel();
+        let (updates, update_rx) = std::sync::mpsc::channel();
+        let handle = RemoteHandle {
+            events,
+            updates,
+            stop: Arc::new(AtomicBool::new(false)),
+        };
+        (handle, event_tx, update_rx)
+    }
 }
 
 impl Drop for RemoteHandle {

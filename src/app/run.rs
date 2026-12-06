@@ -28,14 +28,17 @@ impl PlayerApp {
         });
     }
 
-    pub(super) fn start_action(&mut self, action: StageAction) {
+    /// Starts `action` on the selected device. An error is the text the
+    /// dashboard shows (most also set `action_error`); the phone gets it as ack.
+    pub(super) fn start_action(&mut self, action: StageAction) -> Result<(), String> {
         if self.busy {
-            return;
+            return Err(tr!("remote-error-busy").into());
         }
         // Fishing is still work in progress: ask every time before it starts.
+        // The phone cannot start it (no such remote action).
         if action == StageAction::Fishing && !std::mem::take(&mut self.fishing_warning_accepted) {
             self.fishing_warning_open = true;
-            return;
+            return Ok(());
         }
         self.action_error = None;
         self.recovery_notice = None;
@@ -58,8 +61,9 @@ impl PlayerApp {
             vec![action]
         };
         if steps.is_empty() {
-            self.action_error = Some((action, tr!("app-run-add-at-least-one-step-in").into()));
-            return;
+            let error: String = tr!("app-run-add-at-least-one-step-in").into();
+            self.action_error = Some((action, error.clone()));
+            return Err(error);
         }
         let settings = RunSettings {
             selection: self.stage_selection,
@@ -77,22 +81,18 @@ impl PlayerApp {
         };
         for step in &steps {
             if settings.mode(*step).is_none() {
-                self.action_error = Some((
-                    action,
-                    tr!(
-                        "app-run-select-stages-or-towers-for-label",
-                        label = step.label()
-                    ),
-                ));
-                return;
+                let error = tr!(
+                    "app-run-select-stages-or-towers-for-label",
+                    label = step.label()
+                );
+                self.action_error = Some((action, error.clone()));
+                return Err(error);
             }
         }
         let Some(serial) = self.selected_serial() else {
-            self.action_error = Some((
-                action,
-                tr!("app-run-connect-a-device-in-settings-first").into(),
-            ));
-            return;
+            let error: String = tr!("app-run-connect-a-device-in-settings-first").into();
+            self.action_error = Some((action, error.clone()));
+            return Err(error);
         };
         self.activity.start(
             settings.mode(steps[0]).expect("steps validated"),
@@ -106,7 +106,10 @@ impl PlayerApp {
         let sender = self.sender.clone();
         thread::spawn(move || {
             let mut progression = progression::RunState::default();
-            let result = Routine {
+            let daily_steps = steps.clone();
+            let mut reached = 0;
+            let mut failed = Vec::new();
+            let outcome = Routine {
                 steps,
                 diamond_hourglasses: settings.diamond_hourglasses,
                 emporium: settings.emporium,
@@ -114,6 +117,7 @@ impl PlayerApp {
             .run(
                 &cancelled,
                 |index, step| {
+                    reached = index;
                     if action == StageAction::Daily {
                         let _ = sender.send(Event::DailyStep(index));
                     }
@@ -128,10 +132,15 @@ impl PlayerApp {
                     )
                 },
                 |step, error, next| {
-                    after_failed_step(&serial, step, error, next, &cancelled, &sender)
+                    let result = after_failed_step(&serial, step, error, next, &cancelled, &sender);
+                    if result.is_ok() {
+                        failed.push((step, error.to_string()));
+                    }
+                    result
                 },
-            )
-            .and_then(|outcome| failed_steps(action, &outcome));
+            );
+            let result = outcome.and_then(|outcome| failed_steps(action, &outcome));
+            let ended_early = result.as_ref().err().cloned();
             let (message, error) = match result {
                 Ok(None) => (tr!("app-run-label-finished", label = action.label()), None),
                 // A Daily with failed steps shows its summary where errors appear.
@@ -146,10 +155,20 @@ impl PlayerApp {
                 ),
             };
             let _ = sender.send(Event::log(message));
+            if action == StageAction::Daily {
+                let _ = sender.send(Event::DailyFinished(remote_bridge::DailyRun {
+                    steps: daily_steps,
+                    reached,
+                    failed,
+                    error: ended_early,
+                    stopped: cancelled.load(Ordering::Relaxed),
+                }));
+            }
             let error = error.filter(|_| !cancelled.load(Ordering::Relaxed));
             let _ = sender.send(Event::StagesFinished(action, error));
             let _ = sender.send(Event::Busy(false));
         });
+        Ok(())
     }
 }
 

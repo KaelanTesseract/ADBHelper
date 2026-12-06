@@ -13,6 +13,7 @@ mod dashboard;
 mod fishing_warning;
 mod hero_box;
 mod install_migration;
+mod remote_bridge;
 mod run;
 mod saved_settings;
 mod settings_page;
@@ -39,6 +40,8 @@ use crate::design_system::{
     TypeTokens,
 };
 use crate::localization::{tr, Language};
+use crate::remote::protocol::{LastDailyMessage, LogLine, StateMessage};
+use crate::remote::worker::{RemoteHandle, RemoteStatus};
 use crate::routine::{Action as StageAction, DailyCategory, Routine};
 use crate::updater;
 use eframe::egui;
@@ -69,6 +72,8 @@ enum Event {
     InstallerReady(Result<std::path::PathBuf, String>),
     /// The release pictures were loaded at start (or not); the message says how it went.
     PicturesLoaded(String),
+    /// A Daily ended; its step results go to the phone as "Last Daily".
+    DailyFinished(remote_bridge::DailyRun),
 }
 
 impl Event {
@@ -272,6 +277,19 @@ pub struct PlayerApp {
     old_copy: Option<std::path::PathBuf>,
     old_copy_error: Option<String>,
     update_requests: Sender<()>,
+    /// The remote worker while remote control is on (started by Settings).
+    remote: Option<RemoteHandle>,
+    /// Last status the worker reported, for the settings page.
+    #[allow(dead_code)] // shown by the remote settings (next task)
+    remote_status: RemoteStatus,
+    /// The state last sent to the worker; `None` sends the next one at once.
+    remote_sent_state: Option<StateMessage>,
+    /// Running number of the last log line.
+    log_counter: u64,
+    /// The newest numbered log lines for the phone.
+    remote_log: VecDeque<LogLine>,
+    /// Result of the last Daily of this session.
+    last_daily: Option<LastDailyMessage>,
 }
 
 /// When heroes.json was last written, if it exists and can be read.
@@ -377,6 +395,12 @@ impl PlayerApp {
             old_copy: crate::install_info::standalone_copy(),
             old_copy_error: None,
             update_requests,
+            remote: None,
+            remote_status: RemoteStatus::Connecting,
+            remote_sent_state: None,
+            log_counter: 0,
+            remote_log: VecDeque::new(),
+            last_daily: None,
         };
         app.log(format!(
             "ADBHelper {} · {}",
@@ -417,6 +441,88 @@ impl PlayerApp {
         app
     }
 
+    /// An app for tests: no files read, no threads, no device, logs only in memory.
+    #[cfg(test)]
+    fn for_tests() -> Self {
+        let (sender, receiver) = mpsc::channel();
+        let (update_requests, _) = mpsc::channel();
+        let logo = egui::Context::default().load_texture(
+            "adbhelper-logo",
+            egui::ColorImage::new([1, 1], vec![egui::Color32::WHITE]),
+            egui::TextureOptions::LINEAR,
+        );
+        Self {
+            sender,
+            receiver,
+            devices: Vec::new(),
+            selected_serial: None,
+            logs: VecDeque::new(),
+            log_file: crate::logfile::LogFile::in_directory(None),
+            log_folder_error: None,
+            busy: false,
+            page: Page::Automations,
+            language_save_error: None,
+            daily_routine: Routine::default(),
+            daily_category: DailyCategory::Rewards,
+            daily_settings_error: None,
+            daily_step: None,
+            adb_path: String::new(),
+            adb_path_applied: None,
+            saved_settings: saved_settings::SavedSettings::default(),
+            settings_save_error: None,
+            stage_cancel: None,
+            stage_selection: StageSelection::default(),
+            tower_selection: TowerSelection::default(),
+            dura_sweep_when_available: true,
+            dream_spend_gold: false,
+            dream_battle_limit: dream_realm::Settings::default().max_battles,
+            dream_battle_limit_error: None,
+            guild_scan: scanner::GuildSettings::default(),
+            guild_access_error: None,
+            hero_db_max_age_days: Some(7),
+            hero_db_updated: None,
+            hero_db_folder_error: None,
+            hero_box: hero_box::HeroBox::default(),
+            comp_builder: comp_builder::CompBuilder::default(),
+            assets_seen: 0,
+            scan_exports: Vec::new(),
+            active_action: None,
+            battle_options: [ActionBattleOptions::default(); 6],
+            arena_settings: ArenaSettings::default(),
+            supreme_settings: SupremeSettings::default(),
+            action_settings_dialog: None,
+            recovery_notice: None,
+            daily_notice: None,
+            logo,
+            activity: RunActivity::default(),
+            action_error: None,
+            available_update: None,
+            update_artwork: None,
+            update_checking: false,
+            update_checked: false,
+            last_update_check: None,
+            update_progress: None,
+            update_error: None,
+            update_notice: None,
+            close_for_update: false,
+            update_dialog_open: false,
+            fishing_warning_open: false,
+            fishing_warning_accepted: false,
+            runs_installed: false,
+            installer_progress: None,
+            installer_error: None,
+            old_copy: None,
+            old_copy_error: None,
+            update_requests,
+            remote: None,
+            remote_status: RemoteStatus::Connecting,
+            remote_sent_state: None,
+            log_counter: 0,
+            remote_log: VecDeque::new(),
+            last_daily: None,
+        }
+    }
+
     /// Pictures and data of the package were unpacked while the app runs (the
     /// download after an update starts later than the pages): the pages read
     /// them again. Their own state, such as the comps, stays.
@@ -455,7 +561,7 @@ impl PlayerApp {
 
     fn log(&mut self, message: impl Into<String>) {
         let stamp = crate::logfile::Stamp::now();
-        record_log(&mut self.log_file, &mut self.logs, &stamp, message.into());
+        self.record(&stamp, message.into());
     }
 
     fn refresh_devices(&self) {
@@ -500,9 +606,7 @@ impl PlayerApp {
                 Event::Devices(Err(error)) => {
                     self.log(tr!("app-adb-device-discovery-failed-error", error = error))
                 }
-                Event::Log(stamp, message) => {
-                    record_log(&mut self.log_file, &mut self.logs, &stamp, message)
-                }
+                Event::Log(stamp, message) => self.record(&stamp, message),
                 Event::RecoveryStatus(message) => {
                     self.log(&message);
                     self.recovery_notice = Some(message);
@@ -585,6 +689,7 @@ impl PlayerApp {
                 }
                 Event::InstallerProgress(percent) => self.installer_progress = Some(percent),
                 Event::InstallerReady(result) => self.installer_ready(result),
+                Event::DailyFinished(run) => self.daily_finished(run),
                 Event::PicturesLoaded(message) => {
                     self.log(message);
                     self.hero_box.startup_download = false;
@@ -656,6 +761,17 @@ fn resize_at_edges(context: &egui::Context) {
 }
 
 impl eframe::App for PlayerApp {
+    /// Runs every frame and also while the window is minimized, where `ui`
+    /// does not (spec §8.4): a long Daily and the phone keep being served.
+    fn logic(&mut self, context: &egui::Context, _frame: &mut eframe::Frame) {
+        self.receive_events(context);
+        self.handle_remote();
+        if self.remote.is_some() {
+            // Keeps the log feed and the state moving while minimized.
+            context.request_repaint_after(Duration::from_secs(1));
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         ui.painter()
             .rect_filled(ui.max_rect(), 0.0, ColorTokens::BG_VIEWPORT);
@@ -664,7 +780,6 @@ impl eframe::App for PlayerApp {
             .show(ui, |ui| {
                 let context = ui.ctx().clone();
                 resize_at_edges(&context);
-                self.receive_events(&context);
                 self.reload_after_new_pictures(&context);
                 self.save_settings_if_changed();
                 if self.close_for_update {

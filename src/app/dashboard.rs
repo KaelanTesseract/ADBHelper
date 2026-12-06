@@ -63,7 +63,7 @@ impl PlayerApp {
                                 )
                                 .clicked()
                             {
-                                self.start_action(StageAction::AfkStages);
+                                let _ = self.start_action(StageAction::AfkStages);
                             }
                             if let Some(cancel) = self.stage_cancel.as_ref().filter(|_| active) {
                                 let cancel = cancel.clone();
@@ -107,7 +107,7 @@ impl PlayerApp {
                                         )
                                         .clicked()
                                     {
-                                        self.start_action(StageAction::SeasonLegendTrial);
+                                        let _ = self.start_action(StageAction::SeasonLegendTrial);
                                     }
                                     if legend_active {
                                         if let Some(cancel) = self.stage_cancel.clone() {
@@ -150,7 +150,7 @@ impl PlayerApp {
                                         .add_enabled(!self.busy, primary_button(tr!("app-dashboard-start")))
                                         .clicked()
                                     {
-                                        self.start_action(StageAction::UnionCampaign);
+                                        let _ = self.start_action(StageAction::UnionCampaign);
                                     }
                                     if union_active {
                                         if let Some(cancel) = self.stage_cancel.clone() {
@@ -188,7 +188,7 @@ impl PlayerApp {
                                         .add_enabled(!self.busy, primary_button(tr!("app-dashboard-start")))
                                         .clicked()
                                     {
-                                        self.start_action(StageAction::DurasTrials);
+                                        let _ = self.start_action(StageAction::DurasTrials);
                                     }
                                     if dura_active {
                                         if let Some(cancel) = self.stage_cancel.clone() {
@@ -358,18 +358,10 @@ impl PlayerApp {
                     .add_enabled(!self.busy, primary_button(tr!("app-dashboard-start")))
                     .clicked()
                 {
-                    self.start_action(action);
+                    let _ = self.start_action(action);
                 }
-                if active {
-                    if let Some(cancel) = self.stage_cancel.clone() {
-                        if ui.add(design_system::stop_button("Stop")).clicked() {
-                            cancel.store(true, Ordering::Relaxed);
-                            self.log(tr!(
-                                "app-dashboard-stop-requested-for-label",
-                                label = action.label()
-                            ));
-                        }
-                    }
+                if active && ui.add(design_system::stop_button("Stop")).clicked() {
+                    let _ = self.request_stop(remote_bridge::StopSource::Pc);
                 }
             });
             for (_, path) in self
@@ -430,7 +422,7 @@ impl PlayerApp {
                     )
                     .clicked()
                 {
-                    self.start_action(StageAction::Daily);
+                    let _ = self.start_action(StageAction::Daily);
                 }
                 if active && ui.add(design_system::stop_button("Stop")).clicked() {
                     if let Some(cancelled) = &self.stage_cancel {

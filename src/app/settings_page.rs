@@ -46,7 +46,7 @@ impl PlayerApp {
                     )
                     .clicked()
                 {
-                    self.start_action(StageAction::HeroDatabase);
+                    let _ = self.start_action(StageAction::HeroDatabase);
                 }
                 if ui.button(tr!("app-settings-hero-db-open-folder")).clicked() {
                     self.hero_db_folder_error = crate::settings::file("heroes.json")
