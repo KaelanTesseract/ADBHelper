@@ -89,6 +89,34 @@ pub(super) fn diamond_prompt_charge<'a>(
 /// The dialog band where the prompt and its buttons appear, as in the shop.
 const PROMPT_ROWS: std::ops::Range<u32> = 300..1600;
 
+/// Reads the Instant AFK prompt "Use 💎x50 to get 120 minutes worth of AFK
+/// Rewards?". The price stands between "Use" and "to get", after the diamond
+/// icon and its "x". The free attempt ("Use a free Instant AFK attempt ...")
+/// carries no price and is not a diamond charge.
+fn instant_afk_charge<'a>(
+    texts: impl IntoIterator<Item = &'a str>,
+    price: u32,
+) -> Option<DiamondCharge> {
+    let key: String = texts.into_iter().map(ascii_key).collect();
+    if !key.contains("minutesworth") {
+        return None;
+    }
+    let end = key.find("toget")?;
+    let start = key[..end].rfind("use")? + "use".len();
+    let offer = &key[start..end];
+    if offer.contains("free") {
+        return None;
+    }
+    let offer = offer.rsplit('x').next().unwrap_or(offer);
+    let digits: String = offer.chars().filter(char::is_ascii_digit).collect();
+    match digits.parse::<u32>() {
+        Ok(amount) if amount == price => Some(DiamondCharge::Planned),
+        Ok(_) => Some(DiamondCharge::Other),
+        // The icon or price was not read: the receipt still checks the price.
+        Err(_) => Some(DiamondCharge::Planned),
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum HourglassPrompt {
     /// Confirm the planned hourglass price, at the read button if any.
@@ -102,7 +130,8 @@ fn hourglass_diamond_prompt(lines: &[ocr::TextLine], price: u32) -> Option<Hourg
         .iter()
         .filter(|line| PROMPT_ROWS.contains(&line.center().1))
         .collect();
-    let charge = diamond_prompt_charge(band.iter().map(|line| line.text.as_str()), price)?;
+    let charge = diamond_prompt_charge(band.iter().map(|line| line.text.as_str()), price)
+        .or_else(|| instant_afk_charge(band.iter().map(|line| line.text.as_str()), price))?;
     let button = |name: &str| {
         band.iter()
             .find(|line| ascii_key(&line.text) == name)
@@ -777,6 +806,36 @@ mod tests {
         );
         assert_eq!(
             hourglass_diamond_prompt(&[at("50", 965.0, 1480.0)], 50),
+            None
+        );
+        // The Instant AFK prompt prints the price next to a diamond icon and
+        // has only icon buttons (cross and check mark).
+        let instant = |first: &str| {
+            vec![
+                at(first, 540.0, 1010.0),
+                at("AFK Rewards?", 540.0, 1080.0),
+                at("Remaining daily chances: 4", 540.0, 1140.0),
+                at("Free attempt +3 in 09:59:00", 700.0, 1250.0),
+            ]
+        };
+        assert_eq!(
+            hourglass_diamond_prompt(&instant("Use x50 to get 120 minutes worth of"), 50),
+            Some(HourglassPrompt::Confirm(None))
+        );
+        assert_eq!(
+            hourglass_diamond_prompt(&instant("Use @x50 to get 120 minutes worth of"), 50),
+            Some(HourglassPrompt::Confirm(None))
+        );
+        assert_eq!(
+            hourglass_diamond_prompt(&instant("Use x100 to get 120 minutes worth of"), 50),
+            Some(HourglassPrompt::OtherCharge(None))
+        );
+        // The free attempt is not a diamond charge.
+        assert_eq!(
+            hourglass_diamond_prompt(
+                &instant("Use a free Instant AFK attempt to get 120 minutes worth of"),
+                50
+            ),
             None
         );
         assert_eq!(
