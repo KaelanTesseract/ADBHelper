@@ -10,3 +10,4 @@
 # remote relay: real credentials live on the server only
 relay/config.php
 relay/public/config.php
+adbhelper-relay-config.php

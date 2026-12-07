@@ -10,15 +10,15 @@ Do these steps in order. Nothing is uploaded until you say so.
 
 1. In the hosting panel (Froxlor), create a MySQL database and a database user. Write down the database name, user and password.
 2. Open phpMyAdmin, select that database, go to "Import" (or "SQL") and run the contents of `relay/schema.sql`.
-3. Copy `relay/config.example.php` to `config.php` on your PC (not in the repo folder) and fill in the database name, user and password.
+3. Copy `relay/config.example.php` to `adbhelper-relay-config.php` on your PC (not in the repo folder) and fill in the database name, user and password.
 4. In Froxlor, check whether access logging can be switched off for the domain. If yes, switch it off and tell the developer, because then the hoster sentence in the privacy text is dropped.
-5. Upload `config.php` by FTPS to the folder one level above the web folder of `/adbhelper/remote/` (if the host does not allow that, upload it next to `api.php`).
-6. Upload everything inside `relay/public/` (not `config.php`, not `tests/`) by FTPS to `/adbhelper/remote/`.
+5. Upload `adbhelper-relay-config.php` by FTPS to your FTPS home folder above the web root, if you can see a folder above `www`/`htdocs`; otherwise rename it to `config.php` and upload it next to `api.php` (it prints nothing, so this is acceptable).
+6. Upload everything inside `relay/public/` (not the config file, not `tests/`) by FTPS to `/adbhelper/remote/`.
 7. Open `https://dennis-guse.de/adbhelper/remote/` in a browser: the ADBHelper page must load.
 8. Open the page address with `api.php` at the end: it must show `{"error":"method"}` (this means the relay is running).
 9. In ADBHelper, switch remote control on, scan the QR code with your phone, and check that the phone shows the PC state.
 
-## Switches (edit `config.php` on the server, no release needed)
+## Switches (edit the config file on the server, no release needed)
 
 - Stop everything: set `RELAY_ENABLED` to `false`. All clients get a "busy, try later" answer and back off for 5 minutes.
 - Slow clients down: raise `POLL_IDLE` (seconds, 1-60) or `POLL_ACTIVE` (seconds, 1-10).

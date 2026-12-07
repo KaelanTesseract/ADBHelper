@@ -1,7 +1,7 @@
 <?php
-// Copy this file to config.php ON THE SERVER ONLY and fill in the real values.
-// Best place: one level above the web root. api.php looks there first, then next to itself.
-// Never commit config.php (it is git-ignored).
+// Copy this file to the server ONLY, named adbhelper-relay-config.php, in a folder ABOVE the web root
+// (api.php walks up its parent folders looking for that name). If the host shows no such folder,
+// name it config.php and put it next to api.php (it prints nothing). Never commit it (git-ignored).
 
 define('DB_DSN', 'mysql:host=localhost;dbname=CHANGE_ME;charset=utf8mb4');
 define('DB_USER', 'CHANGE_ME');

@@ -244,7 +244,7 @@ Mobile-first single column, dark theme consistent with ADBHelper's design tokens
 
 ### 10.1 Files
 
-In the repo under `relay/` (deployed by FTPS to `/adbhelper/remote/`): `api.php`, `config.example.php`, `schema.sql`, `README.md`. The real `config.php` (DB credentials) is created on the server only, outside the web root if the host allows it, and is in `.gitignore`.
+In the repo under `relay/` (deployed by FTPS to `/adbhelper/remote/`): `api.php`, `config.example.php`, `schema.sql`, `README.md`. The real config (DB credentials) is created on the server only, is git-ignored, and `api.php` finds it by walking up its parent folders for `adbhelper-relay-config.php` (so it can sit above the web root), falling back to `config.php` next to `api.php`.
 
 ### 10.2 API
 
@@ -275,8 +275,8 @@ CREATE TABLE relay_message (
 CREATE TABLE relay_rate (
   box     BINARY(32)       NOT NULL,          -- SHA-256 of the mailbox ID, or 32 zero bytes = global
   minute  INT UNSIGNED     NOT NULL,          -- unix time / 60
-  reads   INT UNSIGNED     NOT NULL DEFAULT 0,
-  writes  INT UNSIGNED     NOT NULL DEFAULT 0,
+  `reads`  INT UNSIGNED     NOT NULL DEFAULT 0,
+  `writes` INT UNSIGNED     NOT NULL DEFAULT 0,
   PRIMARY KEY (box, minute)
 ) ENGINE=InnoDB;
 ```

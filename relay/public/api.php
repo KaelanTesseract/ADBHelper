@@ -181,6 +181,45 @@ function relay_dispatch(PDO $db, int $now, array $cfg, string $op, string $box, 
     ]);
 }
 
+const CONFIG_NAME = 'adbhelper-relay-config.php';
+
+/** Find the config: CONFIG_NAME in any parent of $dir (nearest first), else config.php inside $dir. */
+function relay_find_config(string $dir): ?string
+{
+    $d = dirname($dir);
+    while (true) {
+        if (@is_file($d . '/' . CONFIG_NAME)) {
+            return $d . '/' . CONFIG_NAME;
+        }
+        $up = dirname($d);
+        if ($up === $d) {
+            break;
+        }
+        $d = $up;
+    }
+    return @is_file($dir . '/config.php') ? $dir . '/config.php' : null;
+}
+
+/**
+ * Entry logic: the kill switch is checked before any database connection, and a failed connection
+ * answers 503 + Retry-After (clients back off on 503, not on 500).
+ *
+ * @param callable():PDO $connect
+ * @return array{status:int, headers:array<string,string>, body:string}
+ */
+function relay_serve(array $request, callable $connect, int $now, bool $enabled, array $override = []): array
+{
+    if (!$enabled) {
+        return relay_response(503, 'disabled', ['Retry-After' => '300']);
+    }
+    try {
+        $db = $connect();
+    } catch (Throwable $e) {
+        return relay_response(503, 'unavailable', ['Retry-After' => '60']);
+    }
+    return handle($request, $db, $now, $override);
+}
+
 function relay_main(): void
 {
     ini_set('display_errors', '0');
@@ -191,11 +230,9 @@ function relay_main(): void
         }
         echo $r['body'];
     };
-    foreach ([dirname(__DIR__) . '/config.php', __DIR__ . '/config.php'] as $file) {
-        if (is_file($file)) {
-            require $file;
-            break;
-        }
+    $file = relay_find_config(__DIR__);
+    if ($file !== null) {
+        require $file;
     }
     if (!defined('DB_DSN')) {
         $send(relay_response(500, 'error'));
@@ -205,15 +242,10 @@ function relay_main(): void
         'method' => $_SERVER['REQUEST_METHOD'] ?? '',
         'body' => (string) file_get_contents('php://input', false, null, 0, MAX_BODY_BYTES + 1),
     ];
-    try {
-        $db = new PDO(DB_DSN, DB_USER, DB_PASS, [
-            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-            PDO::ATTR_EMULATE_PREPARES => false,
-        ]);
-        $send(handle($request, $db, time()));
-    } catch (Throwable $e) {
-        $send(relay_response(500, 'error'));
-    }
+    $send(relay_serve($request, static fn (): PDO => new PDO(DB_DSN, DB_USER, DB_PASS, [
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+        PDO::ATTR_EMULATE_PREPARES => false,
+    ]), time(), relay_default_settings()['enabled']));
 }
 
 if (isset($_SERVER['SCRIPT_FILENAME']) && realpath($_SERVER['SCRIPT_FILENAME']) === __FILE__) {

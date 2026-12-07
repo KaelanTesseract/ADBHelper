@@ -190,6 +190,47 @@ $tests['stores_only_hashed_box'] = function () use ($NOW, &$db) {
 $tests['never_reads_remote_addr'] = function () {
     assert_true(strpos((string) file_get_contents(__DIR__ . '/../public/api.php'), 'REMOTE_ADDR') === false);
 };
+$tests['kill_switch_skips_db_connect'] = function () use ($NOW) {
+    $called = false;
+    $r = relay_serve(['method' => 'POST', 'body' => '{}'], function () use (&$called) {
+        $called = true;
+        throw new RuntimeException('must not connect');
+    }, $NOW, false);
+    assert_eq(503, $r['status']);
+    assert_eq('300', $r['headers']['Retry-After']);
+    assert_true(!$called, 'no connect while disabled');
+};
+$tests['db_connect_failure_gives_503_retry_after'] = function () use ($NOW) {
+    $r = relay_serve(['method' => 'POST', 'body' => '{}'], function () {
+        throw new PDOException('down');
+    }, $NOW, true);
+    assert_eq(503, $r['status']);
+    assert_eq('60', $r['headers']['Retry-After']);
+};
+$tests['serve_passes_through_when_enabled'] = function () use ($NOW, &$db) {
+    $r = relay_serve(['method' => 'POST', 'body' => json_encode(['op' => 'get', 'box' => BOX, 'after' => 0])], fn () => $db, $NOW, true);
+    assert_eq(200, $r['status']);
+};
+$tests['config_lookup_order'] = function () {
+    $root = sys_get_temp_dir() . '/relay_cfg_' . bin2hex(random_bytes(4));
+    $web = "$root/home/www/adbhelper/remote";
+    mkdir($web, 0777, true);
+    assert_eq(null, relay_find_config($web), 'nothing found');
+    file_put_contents("$web/config.php", '');
+    assert_eq("$web/config.php", relay_find_config($web), 'fallback next to api.php');
+    file_put_contents("$root/home/adbhelper-relay-config.php", '');
+    assert_eq("$root/home/adbhelper-relay-config.php", relay_find_config($web), 'parent beats config.php');
+    file_put_contents("$root/home/www/adbhelper-relay-config.php", '');
+    assert_eq("$root/home/www/adbhelper-relay-config.php", relay_find_config($web), 'nearest parent wins');
+    foreach ([
+        "$root/home/www/adbhelper-relay-config.php", "$root/home/adbhelper-relay-config.php", "$web/config.php",
+    ] as $f) {
+        unlink($f);
+    }
+    foreach (["$web", "$root/home/www/adbhelper", "$root/home/www", "$root/home", $root] as $d) {
+        rmdir($d);
+    }
+};
 
 function assert_eq(mixed $want, mixed $got, string $note = ''): void
 {
