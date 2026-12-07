@@ -26,6 +26,7 @@ ADBHelper runs AFK Journey actions on an Android device or emulator through ADB.
 - **Progress tracking:** view attempts, clears, wins, collections, and daily Sweeps separately.
 - **Hero Box:** see all your heroes with ascension and EX weapon level and share them as a picture.
 - **Comp Builder:** plan arena and Dream Realm teams on the board and share them as a picture.
+- **Remote control (optional):** start, stop and watch actions from your phone, end-to-end encrypted. See [Remote control](#remote-control).
 - **Native Windows app:** installer with all recognition templates and pictures, no console window. Interface available in English and German.
 
 ## Get started
@@ -131,13 +132,23 @@ Start **Fishing** anywhere in the game world, also in your Homestead. ADBHelper 
 | --- | --- |
 | **Action gear** | PvE teams and attempts, manual-team skipping, Legend Trial towers, Dura Sweep preference, and PvP options, depending on the action. |
 | **Daily gear** | Included actions, execution order, and diamond-hourglass limits. |
-| **Settings page** | Device connection, ADB path, interface language, log files, hero database, and app updates. |
+| **Settings page** | Device connection, ADB path, interface language, log files, hero database, app updates, and remote control. |
 
 English is the default interface language. Select **Settings → Language → Deutsch** for German. Action settings, the language choice and the Daily routine are saved between launches. Action controls are read-only while a run is active.
 
 ### Add a language
 
 All interface texts live in [`locales/en.ftl`](locales/en.ftl) and [`locales/de.ftl`](locales/de.ftl) ([Fluent](https://projectfluent.org/) format). To add a language, copy `en.ftl`, translate the text after each `=`, set `language-name`, and save it as `%APPDATA%\ADBHelper\languages\<code>.ftl`, for example `fr.ftl` or `pt_BR.ftl`. After a restart it appears under **Settings → Language**. Texts that are missing in the file are shown in English.
+
+## Remote control
+
+Optional and **off by default**: while it is off, ADBHelper opens no connection for it. Remote control is available on Windows only, because its key is kept in the Windows Credential Manager.
+
+- **Pair:** switch on **Settings → Remote control**, then scan the QR code with your phone or open the copied link on it. Bookmark the page or add it to your home screen to open it again later.
+- **On the phone:** see the device, the running action, Daily progress and the log; start Daily, AFK Stages, Season Legend Trial, Union Campaign, Dura's Trials, Arena, Supreme Arena or Dream Realm; stop the run; view the last Daily result.
+- **PC only:** Hero Scan, Guild Manager Scan, Fishing, settings, the Daily routine editor, device connection and updates.
+- **Privacy:** messages pass through a small relay on dennis-guse.de and are end-to-end encrypted; the key is created on your PC and never sent to the server, and the relay deletes every message after 5 minutes. Details (German): [relay/PRIVACY.de.md](relay/PRIVACY.de.md).
+- **Keep the link private:** the bookmark URL contains the key to your PC. Do not sync it to shared browsers or other people's devices (bookmark sync in Chrome or iCloud copies it), and do not share screenshots of the QR code. If a phone is lost or the link was shared, choose **Generate new code**; all paired phones are disconnected.
 
 ## Progress and recovery
 

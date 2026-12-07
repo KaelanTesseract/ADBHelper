@@ -89,6 +89,10 @@ Verfügbare Events zuerst umsetzen. Titan Reaver und Synergy & CC benötigen die
 - [x] AFK-Belohnungen, kostenlose und Diamanten-Sanduhren, AFK-Stufenbelohnungen und Season-Phase-Ranglistenbelohnungen
 - [x] Season-Phase-Ranglistenbelohnungen überspringen Phasen ohne First-Clear-Bereich. Im Emulator wurden District, Server und Guild in Phase 2 geprüft und Phase 1 wurde übersprungen.
 
+## Fernsteuerung
+
+- [x] Optionale Fernsteuerung vom Smartphone über ein Ende-zu-Ende-verschlüsseltes Relay (nur Windows, standardmäßig aus): Status, Log und letzte Daily ansehen, die acht freigegebenen Aktionen starten und stoppen. Lokal umgesetzt; der Ende-zu-Ende-Test (echter Worker gegen das PHP-Relay unter `php -S`, Telefonseite mit `crypto.js`) lief headless durch, einschließlich verworfener Altbefehle nach einem PC-Neustart. Handtests auf dem Smartphone, im Emulator und das Live-Relay stehen noch aus.
+
 ## Release-Stand
 
 - 0.7.5: Die Daily kauft die Diamant-Sanduhren wieder; sie bestätigt die Frage „Use 💎x50 to get 120 minutes worth of AFK Rewards?“ nur zum geplanten Preis. 431 automatisierte Tests bestanden. [GitHub-Release](https://github.com/KaelanTesseract/ADBHelper/releases/tag/v0.7.5)
