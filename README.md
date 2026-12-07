@@ -99,7 +99,7 @@ Open the **Daily** gear and browse **Rewards**, **Battles**, **Heroes**, or **Sh
 
 The default routine contains **AFK rewards → Free hourglasses**. Additional combat and reward steps are optional; new actions are not added to an existing routine automatically.
 
-**Diamond hourglasses require an explicit opt-in.** Add the step and configure its daily purchase count and diamond budget. The defaults are **one purchase and 50 diamonds**. Earlier purchases today count toward both limits. A budget of zero disables spending. Place free hourglasses first. Daily moves on when the game shows that no attempts remain or the next purchase would exceed either limit. An unconfirmed purchase stops the run for inspection.
+**Diamond hourglasses require an explicit opt-in.** Add the step and configure its daily purchase count and diamond budget. The defaults are **one purchase and 50 diamonds**. Earlier purchases today count toward both limits. A budget of zero disables spending. Place free hourglasses first. Daily moves on when the game shows that no attempts remain or the next purchase would exceed either limit. When the game asks to confirm a diamond payment, ADBHelper confirms only the price it planned to pay; any other amount is cancelled and nothing is bought. An unconfirmed purchase ends that step without buying.
 
 For Dura's Trials, the selected stage's button determines the action. ADBHelper sets up to **six available daily Sweeps** per batch, verifies the quantity and daily-token cost in the dialog, and checks the counter decrease before counting them. Sweeps use daily attempts only.
 
@@ -118,7 +118,7 @@ Heroes are recognized by the title above their name. A hero that cannot be named
 
 ## Comp Builder
 
-The **Comp Builder** tab lets you plan team compositions. Its hero list comes from the hero database, so scan it once under **Settings → Hero database**. Add teams with **+** (up to 30), give each a name and a comment, and pick a Dream Realm boss for it. Pick an arena preset for the board, place heroes and artifacts, and use the tile tools to mark your tiles, enemy tiles and blocked tiles. **Customize Player** sets ascension and EX weapon per hero. A duplicate check warns when a hero is used in more than one team. Right-click a hero to see its skills. The **Ascensions** view lists the heroes of a team with their ascension and EX level. **Create picture** copies a picture of the team to the clipboard or saves it as a PNG, for one team or for all teams. **Save team** keeps a team in the **Saved teams** list on the left, where you can search it, load it as a new team or delete it.
+The **Comp Builder** tab lets you plan team compositions. Its hero list comes from the hero database, so scan it once under **Settings → Hero database**. Add teams with **+** (up to 30), give each a name and a comment, and pick a Dream Realm boss for it. Pick an arena preset for the board, place heroes and artifacts, and use the tile tools to mark your tiles, enemy tiles and blocked tiles. **Customize Player** sets ascension and EX weapon per hero. A duplicate check warns when a hero is used in more than one team. Right-click a hero to see its skills, or the boss in the team header to see the boss skills. The **Ascensions** view lists the heroes of a team with their ascension and EX level. **Create picture** copies a picture of the team to the clipboard or saves it as a PNG, for one team or for all teams. **Save team** keeps a team in the **Saved teams** list on the left, where you can search it, load it as a new team or delete it.
 
 Pictures of artifacts and units come with ADBHelper. Phantimals and a few summons show their names until pictures are available.
 
@@ -158,13 +158,13 @@ Optional and **off by default**: while it is off, ADBHelper opens no connection 
 - When ADB disconnects or the game exits, ADBHelper attempts to reconnect or restart and return to the current mode. Confirmed counters and attempt budgets survive recovery within the running app.
 - If a battle result is missing after **100 seconds**, the action reopens its mode when attempts remain. Recovery is bounded, with at most **three game restarts per action**.
 
-**Stop** ends the whole routine. An unrecoverable error prevents later steps from starting. Counters remain visible after completion and reset on the next run.
+**Stop** ends the whole routine. A step that fails no longer stops the Daily: the error is logged, the game returns to the main screen, the next step runs, and the summary at the end lists the failed steps. The Daily still stops when the device stays unreachable after the reconnect attempts or the game cannot be restarted. Counters remain visible after completion and reset on the next run.
 
 ## Updates
 
 ADBHelper checks for updates at startup and every **six hours**, including while minimized. **Settings → App updates** can check right away. A **green update icon beside Settings** opens the new release's patch notes. Choose **Download and install** to download, verify, replace, and restart the app. An installed copy also shows the new version under **Windows Settings → Apps**. Each update also brings the matching signed picture package (`ADBHelper-Assets.tar`) with hero portraits, symbols and Comp Builder pictures; ADBHelper does not load pictures from other websites. Older standalone copies keep updating the same way until they switch to the installer. Every release is signed with the maintainer's [minisign](https://jedisct1.github.io/minisign/) key, and the app installs an update only when its signature matches the public key in [`minisign.pub`](minisign.pub) and the offered version. To check a manual download: `minisign -Vm ADBHelper-Setup-x64.exe -p minisign.pub`.
 
-Updates need write access to the EXE's folder. No GitHub login is required.
+ADBHelper reads new versions from the GitHub release page, not the rate-limited GitHub API. If GitHub limits requests for a while, it says so; try again later. Versions before 0.7.4 may show "Update check failed: http status: 403"; install **ADBHelper-Setup-x64.exe** over them once. Updates need write access to the EXE's folder. No GitHub login is required.
 
 See **[published releases](https://github.com/KaelanTesseract/ADBHelper/releases)** for the changes included in each download.
 
