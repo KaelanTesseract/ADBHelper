@@ -29,7 +29,7 @@ impl PlayerApp {
         if start {
             self.fishing_warning_open = false;
             self.fishing_warning_accepted = true;
-            self.start_action(StageAction::Fishing);
+            let _ = self.start_action(StageAction::Fishing);
         } else if cancel || response.should_close() {
             self.fishing_warning_open = false;
         }

@@ -1,4 +1,5 @@
 use crate::localization::tr;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
@@ -253,6 +254,8 @@ pub struct ModeStats {
     attempts_for_cleared: u64,
     battle_pending: bool,
     clear_pending: bool,
+    /// When the mode first appeared in this run (1, 2, …).
+    order: u64,
 }
 
 #[derive(Default)]
@@ -264,6 +267,8 @@ pub struct RunActivity {
     last_entered_mode: Option<GameMode>,
     started: Option<Instant>,
     finished: Option<Instant>,
+    /// Number of modes that appeared so far, for `ModeStats::order`.
+    modes_seen: u64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -324,7 +329,7 @@ impl RunActivity {
         if let ActivityEvent::ModeEntered(mode) = event {
             self.current_mode = Some(mode);
             self.last_entered_mode = Some(mode);
-            self.modes.entry(mode).or_default();
+            self.stats_mut(mode);
             return;
         }
         let mode = match event {
@@ -336,7 +341,7 @@ impl RunActivity {
             ActivityEvent::InviteLetterOverBudget { .. } => return,
             ActivityEvent::ModeEntered(_) | ActivityEvent::ModeOpening(_) => unreachable!(),
         };
-        let stats = self.modes.entry(mode).or_default();
+        let stats = self.stats_mut(mode);
         let mut cleared = false;
         match event {
             ActivityEvent::DiamondHourglassesStopped(reason) => {
@@ -393,6 +398,17 @@ impl RunActivity {
         }
     }
 
+    fn stats_mut(&mut self, mode: GameMode) -> &mut ModeStats {
+        let seen = &mut self.modes_seen;
+        self.modes.entry(mode).or_insert_with(|| {
+            *seen += 1;
+            ModeStats {
+                order: *seen,
+                ..ModeStats::default()
+            }
+        })
+    }
+
     pub fn outcomes(&self) -> (u64, u64) {
         self.modes.values().fold((0, 0), |(wins, losses), s| {
             (wins + s.wins, losses + s.losses)
@@ -413,6 +429,129 @@ impl RunActivity {
             (a + s.attempts_for_cleared, c + s.cleared)
         });
         (cleared > 0).then(|| attempts as f64 / cleared as f64)
+    }
+}
+
+/// The Activity panel as display-ready text: what the Windows panel draws and
+/// what the phone shows. Labels are in the PC's UI language.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ActivityView {
+    /// "CURRENT GAME MODE" while running, otherwise "LAST GAME MODE".
+    pub header: String,
+    /// The mode label, "Opening game mode …" or "No mode started yet".
+    pub mode: String,
+    /// `mode` is a mode label (drawn highlighted).
+    pub mode_is_label: bool,
+    /// "Target: …" while a mode is being opened.
+    pub sub: Option<String>,
+    /// One card per mode of the run, in the panel's order.
+    pub cards: Vec<ActivityCard>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ActivityCard {
+    pub label: String,
+    /// The mode that is running right now.
+    pub active: bool,
+    pub metrics: Vec<ActivityMetric>,
+    /// Why Diamond Hourglasses stopped, if they did.
+    pub note: Option<String>,
+    /// When the mode first appeared in the run; not sent, only used to drop
+    /// the oldest cards first when a message gets too big.
+    #[serde(skip)]
+    pub order: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ActivityMetric {
+    pub label: String,
+    pub value: String,
+}
+
+fn metric(label: &str, value: u64) -> ActivityMetric {
+    ActivityMetric {
+        label: label.to_string(),
+        value: value.to_string(),
+    }
+}
+
+/// Counters of one mode card, as the Activity panel shows them.
+fn mode_metrics(mode: GameMode, stats: &ModeStats) -> Vec<ActivityMetric> {
+    if mode.is_collection() {
+        let label = match mode {
+            GameMode::CollectAffinity => tr!("app-dashboard-heroes-visited"),
+            GameMode::LevelUpHeroes => tr!("app-dashboard-levels-gained"),
+            GameMode::EquipNewEquipment => tr!("app-dashboard-classes-equipped"),
+            GameMode::Emporium => tr!("app-dashboard-purchases"),
+            GameMode::SinglePull => tr!("app-dashboard-recruits"),
+            GameMode::EssenceSwap => tr!("app-dashboard-swaps"),
+            GameMode::HeroScan => tr!("app-dashboard-heroes-scanned"),
+            GameMode::GuildScan => tr!("app-dashboard-rows-exported"),
+            GameMode::Fishing => tr!("app-dashboard-caught"),
+            _ => tr!("app-dashboard-collected"),
+        };
+        return vec![metric(label, stats.collected)];
+    }
+    let mut metrics = vec![metric(tr!("app-dashboard-attempts"), stats.attempts)];
+    if mode == GameMode::DreamRealm {
+        metrics.push(metric(tr!("app-dashboard-completed"), stats.scored));
+        metrics.push(metric(tr!("app-dashboard-collected"), stats.collected));
+        return metrics;
+    }
+    if mode.is_pvp() {
+        metrics.push(metric(tr!("app-dashboard-wins"), stats.wins));
+    } else {
+        metrics.push(metric(tr!("app-dashboard-cleared"), stats.cleared));
+    }
+    if mode == GameMode::DurasTrials {
+        metrics.push(metric(tr!("app-dashboard-sweeps"), stats.sweeps));
+    }
+    metrics
+}
+
+/// What the Activity panel shows for a run, shared by the Windows panel and
+/// the phone so the two never drift apart.
+pub fn activity_view(activity: &RunActivity) -> ActivityView {
+    let running = activity.is_running();
+    let header = if running {
+        tr!("app-dashboard-current-game-mode")
+    } else {
+        tr!("app-dashboard-last-game-mode")
+    };
+    let (mode, mode_is_label, sub) = match activity.current_mode {
+        Some(mode) => (mode.label().to_string(), true, None),
+        None if running => (
+            tr!("app-dashboard-opening-game-mode").to_string(),
+            false,
+            activity.target.map(|target| {
+                tr!("app-dashboard-target-label", label = target.label()).to_string()
+            }),
+        ),
+        None => (
+            tr!("app-dashboard-no-mode-started-yet").to_string(),
+            false,
+            None,
+        ),
+    };
+    let cards = activity
+        .modes
+        .iter()
+        .map(|(mode, stats)| ActivityCard {
+            label: mode.label().to_string(),
+            active: running && activity.current_mode == Some(*mode),
+            metrics: mode_metrics(*mode, stats),
+            note: stats
+                .hourglass_stop
+                .map(|reason| reason.message().to_string()),
+            order: stats.order,
+        })
+        .collect();
+    ActivityView {
+        header: header.to_string(),
+        mode,
+        mode_is_label,
+        sub,
+        cards,
     }
 }
 
@@ -591,5 +730,169 @@ mod tests {
         run.start(SEASON, now + Duration::from_secs(20));
         assert_eq!(run.stage_history.len(), 1);
         assert_eq!(run.stage_history[0].cleared, 0);
+    }
+
+    fn pairs(card: &ActivityCard) -> Vec<(&str, &str)> {
+        card.metrics
+            .iter()
+            .map(|m| (m.label.as_str(), m.value.as_str()))
+            .collect()
+    }
+
+    #[test]
+    fn view_without_a_run_shows_the_empty_state() {
+        let view = activity_view(&RunActivity::default());
+        assert_eq!(view.header, tr!("app-dashboard-last-game-mode"));
+        assert_eq!(view.mode, tr!("app-dashboard-no-mode-started-yet"));
+        assert!(!view.mode_is_label);
+        assert_eq!(view.sub, None);
+        assert!(view.cards.is_empty());
+    }
+
+    #[test]
+    fn view_while_a_mode_opens_shows_the_target() {
+        let mut run = RunActivity::default();
+        run.start(GameMode::DreamRealm, Instant::now());
+        let view = activity_view(&run);
+        assert_eq!(view.header, tr!("app-dashboard-current-game-mode"));
+        assert_eq!(view.mode, tr!("app-dashboard-opening-game-mode"));
+        assert!(!view.mode_is_label);
+        assert_eq!(
+            view.sub,
+            Some(tr!(
+                "app-dashboard-target-label",
+                label = GameMode::DreamRealm.label()
+            ))
+        );
+        assert!(view.cards.is_empty());
+    }
+
+    #[test]
+    fn view_of_a_collection_mode_has_one_mode_specific_counter() {
+        let mut run = RunActivity::default();
+        run.start(GameMode::Fishing, Instant::now());
+        run.apply(ActivityEvent::ModeEntered(GameMode::Fishing));
+        run.apply(ActivityEvent::Collected(GameMode::Fishing, 3));
+        run.apply(ActivityEvent::ModeEntered(GameMode::AfkRewards));
+        run.apply(ActivityEvent::Collected(GameMode::AfkRewards, 1));
+        let view = activity_view(&run);
+        let [rewards, fishing] = view.cards.as_slice() else {
+            panic!("two cards: {:?}", view.cards);
+        };
+        assert_eq!(rewards.label, GameMode::AfkRewards.label());
+        assert_eq!(pairs(rewards), vec![(tr!("app-dashboard-collected"), "1")]);
+        assert_eq!(fishing.label, GameMode::Fishing.label());
+        assert_eq!(pairs(fishing), vec![(tr!("app-dashboard-caught"), "3")]);
+        assert!(rewards.active && !fishing.active);
+        assert_eq!((rewards.order, fishing.order), (2, 1), "first seen first");
+    }
+
+    #[test]
+    fn view_of_pvp_shows_attempts_and_wins() {
+        let mut run = RunActivity::default();
+        run.start(GameMode::Arena, Instant::now());
+        run.apply(ActivityEvent::ModeEntered(GameMode::Arena));
+        for outcome in [BattleOutcome::Won, BattleOutcome::Lost, BattleOutcome::Won] {
+            run.apply(ActivityEvent::BattleStarted(GameMode::Arena));
+            run.apply(ActivityEvent::BattleFinished(GameMode::Arena, outcome));
+        }
+        let view = activity_view(&run);
+        assert_eq!(view.mode, GameMode::Arena.label());
+        assert!(view.mode_is_label);
+        assert_eq!(
+            pairs(&view.cards[0]),
+            vec![
+                (tr!("app-dashboard-attempts"), "3"),
+                (tr!("app-dashboard-wins"), "2"),
+            ]
+        );
+    }
+
+    #[test]
+    fn view_of_dream_realm_shows_completed_and_collected() {
+        let mut run = RunActivity::default();
+        run.start(GameMode::DreamRealm, Instant::now());
+        run.apply(ActivityEvent::ModeEntered(GameMode::DreamRealm));
+        run.apply(ActivityEvent::BattleStarted(GameMode::DreamRealm));
+        run.apply(ActivityEvent::BattleFinished(
+            GameMode::DreamRealm,
+            BattleOutcome::Scored,
+        ));
+        run.apply(ActivityEvent::Collected(GameMode::DreamRealm, 1));
+        let view = activity_view(&run);
+        assert_eq!(
+            pairs(&view.cards[0]),
+            vec![
+                (tr!("app-dashboard-attempts"), "1"),
+                (tr!("app-dashboard-completed"), "1"),
+                (tr!("app-dashboard-collected"), "1"),
+            ]
+        );
+    }
+
+    #[test]
+    fn view_of_stages_and_duras_trials_shows_cleared_and_sweeps() {
+        let mut run = RunActivity::default();
+        run.start(GameMode::AfkStages, Instant::now());
+        run.apply(ActivityEvent::ModeEntered(GameMode::AfkStages));
+        run.apply(ActivityEvent::BattleStarted(GameMode::AfkStages));
+        run.apply(ActivityEvent::BattleFinished(
+            GameMode::AfkStages,
+            BattleOutcome::Won,
+        ));
+        run.apply(ActivityEvent::StageCleared(GameMode::AfkStages));
+        run.apply(ActivityEvent::ModeEntered(GameMode::DurasTrials));
+        run.apply(ActivityEvent::Swept(GameMode::DurasTrials, 2));
+        let view = activity_view(&run);
+        let stages = &view.cards[0];
+        assert_eq!(
+            pairs(stages),
+            vec![
+                (tr!("app-dashboard-attempts"), "1"),
+                (tr!("app-dashboard-cleared"), "1"),
+            ]
+        );
+        assert_eq!(
+            pairs(&view.cards[1]),
+            vec![
+                (tr!("app-dashboard-attempts"), "0"),
+                (tr!("app-dashboard-cleared"), "0"),
+                (tr!("app-dashboard-sweeps"), "2"),
+            ]
+        );
+    }
+
+    #[test]
+    fn view_marks_the_running_mode_and_a_finished_run_marks_none() {
+        let mut run = RunActivity::default();
+        let now = Instant::now();
+        run.start(GameMode::DiamondHourglasses, now);
+        run.apply(ActivityEvent::ModeEntered(GameMode::DiamondHourglasses));
+        run.apply(ActivityEvent::DiamondHourglassesStopped(
+            HourglassStop::BalanceUnreadable,
+        ));
+        run.apply(ActivityEvent::ModeEntered(GameMode::UnionCampaign));
+        let running = activity_view(&run);
+        assert_eq!(running.header, tr!("app-dashboard-current-game-mode"));
+        assert_eq!(running.mode, GameMode::UnionCampaign.label());
+        let active: Vec<bool> = running.cards.iter().map(|c| c.active).collect();
+        // Cards follow the panel's order (by mode), not the order they appeared in.
+        assert_eq!(running.cards[0].label, GameMode::UnionCampaign.label());
+        assert_eq!(running.cards[1].label, GameMode::DiamondHourglasses.label());
+        assert_eq!(active, vec![true, false]);
+        assert_eq!(running.cards[0].note, None);
+        assert_eq!(
+            running.cards[1].note,
+            Some(HourglassStop::BalanceUnreadable.message())
+        );
+        assert_eq!((running.cards[0].order, running.cards[1].order), (2, 1));
+
+        run.finish(now);
+        let finished = activity_view(&run);
+        assert_eq!(finished.header, tr!("app-dashboard-last-game-mode"));
+        assert_eq!(finished.mode, GameMode::UnionCampaign.label());
+        assert!(finished.mode_is_label);
+        assert!(finished.cards.iter().all(|c| !c.active));
+        assert_eq!(finished.cards.len(), 2);
     }
 }

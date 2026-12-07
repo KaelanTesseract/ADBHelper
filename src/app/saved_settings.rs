@@ -75,6 +75,8 @@ pub(super) struct SavedSettings {
     hero_db_max_age_days: Option<u32>,
     /// The name at the top of the Hero Box picture.
     player_name: String,
+    /// Remote control is on; off by default and in files from older versions.
+    remote_enabled: bool,
 }
 
 impl Default for SavedSettings {
@@ -101,6 +103,7 @@ impl Default for SavedSettings {
             adb_path: None,
             hero_db_max_age_days: Some(7),
             player_name: String::new(),
+            remote_enabled: false,
         }
     }
 }
@@ -132,6 +135,7 @@ impl SavedSettings {
             adb_path: app.adb_path_applied.clone(),
             hero_db_max_age_days: app.hero_db_max_age_days,
             player_name: app.hero_box.player_name.clone(),
+            remote_enabled: app.remote_enabled,
         }
     }
 
@@ -155,6 +159,7 @@ impl SavedSettings {
         app.guild_scan.afk_stages = self.guild_afk_stages;
         app.hero_db_max_age_days = self.hero_db_max_age_days.map(|days| days.clamp(1, 60));
         app.hero_box.player_name.clone_from(&self.player_name);
+        app.remote_enabled = self.remote_enabled;
         if let Some(path) = self
             .adb_path
             .as_deref()
@@ -215,6 +220,21 @@ mod tests {
         assert_eq!(settings.adb_path, None);
         let partial = SavedSettings::parse(br#"{"battle": [{"max_formations": 4}]}"#);
         assert!(partial.is_err(), "the battle list always has six entries");
+    }
+
+    #[test]
+    fn remote_is_off_in_old_settings_files() {
+        let settings = SavedSettings::parse(br#"{"dura_sweep": false}"#).unwrap();
+        assert!(!settings.remote_enabled);
+        assert!(!SavedSettings::default().remote_enabled);
+        let on = SavedSettings {
+            remote_enabled: true,
+            ..SavedSettings::default()
+        };
+        let bytes = serde_json::to_vec_pretty(&on).unwrap();
+        assert!(SavedSettings::parse(&bytes).unwrap().remote_enabled);
+        let text = String::from_utf8(bytes).unwrap();
+        assert!(!text.contains("secret") && !text.contains("#k="), "{text}");
     }
 
     #[test]

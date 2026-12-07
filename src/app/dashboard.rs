@@ -1,6 +1,7 @@
 //! The automations page: action cards, Daily card, and progress statistics.
 
 use super::*;
+use crate::activity::activity_view;
 
 impl PlayerApp {
     pub(super) fn show_dashboard(&mut self, ui: &mut egui::Ui, dashboard_height: f32) {
@@ -63,7 +64,7 @@ impl PlayerApp {
                                 )
                                 .clicked()
                             {
-                                self.start_action(StageAction::AfkStages);
+                                let _ = self.start_action(StageAction::AfkStages);
                             }
                             if let Some(cancel) = self.stage_cancel.as_ref().filter(|_| active) {
                                 let cancel = cancel.clone();
@@ -107,7 +108,7 @@ impl PlayerApp {
                                         )
                                         .clicked()
                                     {
-                                        self.start_action(StageAction::SeasonLegendTrial);
+                                        let _ = self.start_action(StageAction::SeasonLegendTrial);
                                     }
                                     if legend_active {
                                         if let Some(cancel) = self.stage_cancel.clone() {
@@ -150,7 +151,7 @@ impl PlayerApp {
                                         .add_enabled(!self.busy, primary_button(tr!("app-dashboard-start")))
                                         .clicked()
                                     {
-                                        self.start_action(StageAction::UnionCampaign);
+                                        let _ = self.start_action(StageAction::UnionCampaign);
                                     }
                                     if union_active {
                                         if let Some(cancel) = self.stage_cancel.clone() {
@@ -188,7 +189,7 @@ impl PlayerApp {
                                         .add_enabled(!self.busy, primary_button(tr!("app-dashboard-start")))
                                         .clicked()
                                     {
-                                        self.start_action(StageAction::DurasTrials);
+                                        let _ = self.start_action(StageAction::DurasTrials);
                                     }
                                     if dura_active {
                                         if let Some(cancel) = self.stage_cancel.clone() {
@@ -250,29 +251,20 @@ impl PlayerApp {
                     ui.spacing_mut().item_spacing.x = SpaceTokens::SM;
                     ui.heading(egui::RichText::new(tr!("app-dashboard-activity")).color(ColorTokens::TEXT_PRIMARY));
                     ui.add_space(SpaceTokens::SM);
+                    let view = activity_view(&self.activity);
                     card(ui, |ui| {
-                        ui.small(if self.activity.is_running() {
-                            tr!("app-dashboard-current-game-mode")
+                        ui.small(&view.header);
+                        if view.mode_is_label {
+                            ui.label(
+                                egui::RichText::new(&view.mode)
+                                    .size(14.0)
+                                    .color(ColorTokens::GLOW),
+                            );
                         } else {
-                            tr!("app-dashboard-last-game-mode")
-                        });
-                        match self.activity.current_mode {
-                            Some(mode) => {
-                                ui.label(
-                                    egui::RichText::new(mode.label())
-                                        .size(14.0)
-                                        .color(ColorTokens::GLOW),
-                                );
-                            }
-                            None if self.activity.is_running() => {
-                                ui.label(tr!("app-dashboard-opening-game-mode"));
-                                if let Some(target) = self.activity.target {
-                                    ui.small(tr!("app-dashboard-target-label", label = target.label()));
-                                }
-                            }
-                            None => {
-                                ui.label(tr!("app-dashboard-no-mode-started-yet"));
-                            }
+                            ui.label(&view.mode);
+                        }
+                        if let Some(sub) = &view.sub {
+                            ui.small(sub);
                         }
                     });
                     egui::ScrollArea::vertical()
@@ -280,12 +272,11 @@ impl PlayerApp {
                         .max_height(ui.available_height())
                         .auto_shrink([false, true])
                         .show(ui, |ui| {
-                    for (mode, stats) in &self.activity.modes {
+                    for mode_card in &view.cards {
                         ui.add_space(SpaceTokens::MD);
-                        let active =
-                            self.activity.is_running() && self.activity.current_mode == Some(*mode);
+                        let active = mode_card.active;
                         design_system::state_card(ui, active, |ui| {
-                            ui.label(egui::RichText::new(mode.label()).color(if active {
+                            ui.label(egui::RichText::new(&mode_card.label).color(if active {
                                 ColorTokens::GLOW
                             } else {
                                 ColorTokens::TEXT_PRIMARY
@@ -293,46 +284,18 @@ impl PlayerApp {
                             ui.add_space(SpaceTokens::SM);
                             ui.separator();
                             ui.horizontal(|ui| {
-                                if mode.is_collection() {
-                                    let label = match mode {
-                                        GameMode::CollectAffinity => tr!("app-dashboard-heroes-visited"),
-                                        GameMode::LevelUpHeroes => tr!("app-dashboard-levels-gained"),
-                                        GameMode::EquipNewEquipment => tr!("app-dashboard-classes-equipped"),
-                                        GameMode::Emporium => tr!("app-dashboard-purchases"),
-                                        GameMode::SinglePull => tr!("app-dashboard-recruits"),
-                                        GameMode::EssenceSwap => tr!("app-dashboard-swaps"),
-                                        GameMode::HeroScan => tr!("app-dashboard-heroes-scanned"),
-                                        GameMode::GuildScan => tr!("app-dashboard-rows-exported"),
-                                        GameMode::Fishing => tr!("app-dashboard-caught"),
-                                        _ => tr!("app-dashboard-collected"),
-                                    };
-                                    progress_metric(ui, label, stats.collected);
-                                    return;
-                                }
-                                progress_metric(ui, tr!("app-dashboard-attempts"), stats.attempts);
-                                ui.add_space(SpaceTokens::MD);
-                                if *mode == GameMode::DreamRealm {
-                                    progress_metric(ui, tr!("app-dashboard-completed"), stats.scored);
-                                    ui.add_space(SpaceTokens::SM);
-                                    progress_metric(ui, tr!("app-dashboard-collected"), stats.collected);
-                                    return;
-                                }
-                                progress_metric(
-                                    ui,
-                                    if mode.is_pvp() { tr!("app-dashboard-wins") } else { tr!("app-dashboard-cleared") },
-                                    if mode.is_pvp() {
-                                        stats.wins
-                                    } else {
-                                        stats.cleared
-                                    },
-                                );
-                                if *mode == GameMode::DurasTrials {
-                                    ui.add_space(SpaceTokens::SM);
-                                    progress_metric(ui, "SWEEPS", stats.sweeps);
+                                for (i, item) in mode_card.metrics.iter().enumerate() {
+                                    // Wider gap after the first counter, as before.
+                                    match i {
+                                        0 => {}
+                                        1 => ui.add_space(SpaceTokens::MD),
+                                        _ => ui.add_space(SpaceTokens::SM),
+                                    }
+                                    progress_metric(ui, &item.label, &item.value);
                                 }
                             });
-                            if let Some(reason) = stats.hourglass_stop {
-                                ui.label(reason.message());
+                            if let Some(note) = &mode_card.note {
+                                ui.label(note);
                             }
                         });
                     }
@@ -358,18 +321,10 @@ impl PlayerApp {
                     .add_enabled(!self.busy, primary_button(tr!("app-dashboard-start")))
                     .clicked()
                 {
-                    self.start_action(action);
+                    let _ = self.start_action(action);
                 }
-                if active {
-                    if let Some(cancel) = self.stage_cancel.clone() {
-                        if ui.add(design_system::stop_button("Stop")).clicked() {
-                            cancel.store(true, Ordering::Relaxed);
-                            self.log(tr!(
-                                "app-dashboard-stop-requested-for-label",
-                                label = action.label()
-                            ));
-                        }
-                    }
+                if active && ui.add(design_system::stop_button("Stop")).clicked() {
+                    let _ = self.request_stop(remote_bridge::StopSource::Pc);
                 }
             });
             for (_, path) in self
@@ -430,7 +385,7 @@ impl PlayerApp {
                     )
                     .clicked()
                 {
-                    self.start_action(StageAction::Daily);
+                    let _ = self.start_action(StageAction::Daily);
                 }
                 if active && ui.add(design_system::stop_button("Stop")).clicked() {
                     if let Some(cancelled) = &self.stage_cancel {
@@ -486,7 +441,7 @@ impl PlayerApp {
     }
 }
 
-pub(super) fn progress_metric(ui: &mut egui::Ui, label: &str, value: u64) {
+pub(super) fn progress_metric(ui: &mut egui::Ui, label: &str, value: &str) {
     ui.horizontal(|ui| {
         ui.label(
             egui::RichText::new(label)
@@ -494,7 +449,7 @@ pub(super) fn progress_metric(ui: &mut egui::Ui, label: &str, value: u64) {
                 .color(MUTED),
         );
         ui.label(
-            egui::RichText::new(value.to_string())
+            egui::RichText::new(value)
                 .size(18.0)
                 .color(ColorTokens::GLOW),
         );

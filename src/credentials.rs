@@ -15,6 +15,8 @@ mod platform {
         CRED_TYPE_GENERIC,
     };
 
+    const ERROR_NOT_FOUND: i32 = 1168;
+
     fn wide(value: &str) -> Vec<u16> {
         value.encode_utf16().chain(std::iter::once(0)).collect()
     }
@@ -43,13 +45,26 @@ mod platform {
     }
 
     pub fn load(target: &str) -> Option<Credential> {
+        load_checked(target).ok().flatten()
+    }
+
+    /// Like `load`, but only a missing entry is `Ok(None)`; any other read
+    /// failure is an error, so callers can tell "not saved" from "not readable".
+    pub fn load_checked(target: &str) -> Result<Option<Credential>, String> {
         let target = wide(target);
         let mut record = std::ptr::null_mut::<CREDENTIALW>();
         // SAFETY: CredReadW allocates `record`, which is released with CredFree below.
-        if unsafe { CredReadW(target.as_ptr(), CRED_TYPE_GENERIC, 0, &mut record) } == 0
-            || record.is_null()
-        {
-            return None;
+        if unsafe { CredReadW(target.as_ptr(), CRED_TYPE_GENERIC, 0, &mut record) } == 0 {
+            let error = std::io::Error::last_os_error();
+            // ERROR_NOT_FOUND: nothing was saved.
+            return if error.raw_os_error() == Some(ERROR_NOT_FOUND) {
+                Ok(None)
+            } else {
+                Err(error.to_string())
+            };
+        }
+        if record.is_null() {
+            return Ok(None);
         }
         let credential = unsafe {
             let value = &*record;
@@ -66,11 +81,12 @@ mod platform {
                 String::from_utf16_lossy(std::slice::from_raw_parts(value.UserName, length))
             };
             CredFree(record.cast());
+            // A blob that is not UTF-8 was not written by ADBHelper: as if missing.
             String::from_utf8(secret)
                 .ok()
                 .map(|secret| Credential { user, secret })
         };
-        credential
+        Ok(credential)
     }
 
     pub fn delete(target: &str) -> Result<(), String> {
@@ -81,7 +97,7 @@ mod platform {
         }
         let error = std::io::Error::last_os_error();
         // ERROR_NOT_FOUND: nothing was saved, which is the requested end state.
-        if error.raw_os_error() == Some(1168) {
+        if error.raw_os_error() == Some(ERROR_NOT_FOUND) {
             Ok(())
         } else {
             Err(error.to_string())
@@ -97,6 +113,10 @@ mod platform {
         Err("No secure credential store is available on this system.".into())
     }
 
+    pub fn load_checked(_: &str) -> Result<Option<Credential>, String> {
+        Ok(None)
+    }
+
     pub fn load(_: &str) -> Option<Credential> {
         None
     }
@@ -106,7 +126,7 @@ mod platform {
     }
 }
 
-pub use platform::{delete, load, save};
+pub use platform::{delete, load, load_checked, save};
 
 #[cfg(all(test, windows))]
 mod tests {

@@ -283,7 +283,7 @@ impl PlayerApp {
                 .add_enabled(can_start, egui::Button::new(tr!("app-hero-box-scan")))
                 .clicked()
             {
-                self.start_action(StageAction::HeroBoxScan);
+                let _ = self.start_action(StageAction::HeroBoxScan);
             }
             if self.busy && self.active_action == Some(StageAction::HeroBoxScan) {
                 if let Some(cancel) = &self.stage_cancel {

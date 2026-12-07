@@ -1,0 +1,242 @@
+/* ADBHelper remote page: dark, mobile-first, one column (DESIGN_SYSTEM.md tokens). */
+:root {
+  --canvas: #111115;
+  --panel: #141419;
+  --section: #17171c;
+  --field: #1d1d23;
+  --active: #142328;
+  --border: #2a2a31;
+  --text: #ececf1;
+  --text-2: #a5a5b0;
+  --accent: #47e3e0;
+  --accent-edge: #235f69;
+  --danger: #8e2b32;
+  --danger-hover: #ae343d;
+  --warn: #e3b347;
+  color-scheme: dark;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  background: var(--canvas);
+  color: var(--text);
+  font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  -webkit-text-size-adjust: 100%;
+}
+
+main {
+  max-width: 560px;
+  margin: 0 auto;
+  padding: max(12px, env(safe-area-inset-top)) 12px max(24px, env(safe-area-inset-bottom));
+}
+
+.top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 0 12px;
+}
+
+.logo {
+  border-radius: 6px;
+}
+
+h1 {
+  font-size: 20px;
+  font-weight: 600;
+  margin: 0;
+}
+
+h2 {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+  margin: 0 0 8px;
+}
+
+p {
+  margin: 0 0 6px;
+}
+
+.setup {
+  color: var(--text-2);
+}
+
+.conn {
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.warn {
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.card {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  padding: 12px;
+  margin: 0 0 12px;
+}
+
+.value {
+  color: var(--text);
+}
+
+.muted {
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+button {
+  font: inherit;
+  color: var(--text);
+  background: var(--field);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  min-height: 44px;
+  padding: 8px 12px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+button:active:not(:disabled) {
+  background: var(--active);
+  border-color: var(--accent-edge);
+}
+
+button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.actions button.current {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.stop {
+  width: 100%;
+  background: var(--danger);
+  border-color: var(--danger);
+  margin-bottom: 8px;
+}
+
+.stop:active:not(:disabled) {
+  background: var(--danger-hover);
+  border-color: var(--danger-hover);
+}
+
+button.small {
+  min-height: 32px;
+  padding: 4px 10px;
+  font-size: 13px;
+}
+
+button.link {
+  background: none;
+  border: none;
+  color: var(--text-2);
+  text-decoration: underline;
+  padding: 8px 0;
+}
+
+.activity {
+  overflow-wrap: anywhere;
+}
+
+.mode-card {
+  background: var(--section);
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  padding: 8px 10px;
+  margin: 0 0 8px;
+}
+
+.mode-card:last-child {
+  margin-bottom: 0;
+}
+
+.mode-card.active {
+  background: var(--active);
+  border-color: var(--accent-edge);
+}
+
+.mode-head {
+  color: var(--text-2);
+  font-size: 12px;
+  margin: 0 0 2px;
+}
+
+.mode-name {
+  margin: 0 0 4px;
+}
+
+.mode-name.current {
+  color: var(--accent);
+}
+
+.metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  border-top: 1px solid var(--border);
+  padding-top: 6px;
+}
+
+.metric {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.metric-label {
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.metric-value {
+  color: var(--accent);
+  font-size: 18px;
+}
+
+.daily .ok {
+  color: var(--accent);
+}
+
+.daily .failed {
+  color: #e5737b;
+}
+
+.daily div {
+  padding: 2px 0;
+}

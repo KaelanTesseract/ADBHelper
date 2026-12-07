@@ -6,3 +6,12 @@
 *.log
 *.pdb
 /assets/adbhelper-logo.png
+
+# remote relay: real credentials live on the server only
+relay/config.php
+relay/public/config.php
+adbhelper-relay-config.php
+# admin page password made by relay/tools/make_admin_password.php (local only)
+relay/tools/admin-password.txt
+# admin page off switch, created on the server only
+relay/public/relay-off.flag

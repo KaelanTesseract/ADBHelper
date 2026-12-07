@@ -1,0 +1,128 @@
+/* ADBHelper relay admin page: same dark tokens as app.css, no scripts. */
+:root {
+  --canvas: #111115;
+  --panel: #141419;
+  --border: #2a2a31;
+  --text: #ececf1;
+  --text-2: #a5a5b0;
+  --accent: #47e3e0;
+  --danger: #8e2b32;
+  --warn: #e3b347;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  background: var(--canvas);
+  color: var(--text);
+  font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+main {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 16px;
+}
+
+h1 {
+  font-size: 20px;
+}
+
+h2 {
+  font-size: 16px;
+  margin: 0 0 8px;
+}
+
+section {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px;
+  margin-bottom: 12px;
+}
+
+label {
+  display: block;
+  margin-bottom: 4px;
+}
+
+input[type="password"] {
+  width: 100%;
+  max-width: 320px;
+  padding: 8px;
+  margin-bottom: 8px;
+  background: var(--canvas);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font: inherit;
+}
+
+button {
+  min-height: 40px;
+  padding: 8px 16px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+button.stop {
+  background: var(--danger);
+}
+
+button.go {
+  border-color: var(--accent);
+}
+
+button.link {
+  border: 0;
+  background: none;
+  color: var(--text-2);
+  text-decoration: underline;
+  padding: 8px 0;
+}
+
+button:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.state.on {
+  color: var(--accent);
+}
+
+.state.off,
+.error {
+  color: var(--warn);
+}
+
+a {
+  color: var(--accent);
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+th,
+td {
+  text-align: right;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+th:first-child,
+td:first-child {
+  text-align: left;
+}
