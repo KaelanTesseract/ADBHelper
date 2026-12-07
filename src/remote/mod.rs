@@ -17,3 +17,6 @@ pub mod relay;
 pub mod worker;
 
 pub mod secret_store;
+
+#[cfg(test)]
+mod e2e_tests;

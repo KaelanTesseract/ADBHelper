@@ -89,7 +89,7 @@ pub struct HttpRelay {
 impl HttpRelay {
     pub fn new(base_url: &str) -> Self {
         let agent = ureq::Agent::config_builder()
-            .https_only(true)
+            .https_only(!allows_plain_http(base_url))
             .timeout_global(Some(TIMEOUT))
             // 429/503 must be read with their `Retry-After` header.
             .http_status_as_error(false)
@@ -139,6 +139,18 @@ impl Relay for HttpRelay {
 }
 
 /// A neutral identification without personal data.
+/// Debug builds may talk plain HTTP to a relay on this machine (local
+/// end-to-end test via `ADBHELPER_RELAY_URL`); release builds never do.
+fn allows_plain_http(url: &str) -> bool {
+    cfg!(debug_assertions)
+        && ["http://localhost", "http://127.0.0.1", "http://[::1]"]
+            .iter()
+            .any(|host| {
+                url.strip_prefix(host)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with([':', '/']))
+            })
+}
+
 fn user_agent() -> String {
     format!("ADBHelper/{VERSION}")
 }
@@ -245,6 +257,22 @@ mod tests {
         assert_eq!(
             status_error(400, None),
             Some(RelayError::Other("HTTP 400".into()))
+        );
+    }
+
+    #[test]
+    fn plain_http_only_for_loopback_in_debug_builds() {
+        assert!(!allows_plain_http(RELAY_URL));
+        assert!(!allows_plain_http(
+            "http://dennis-guse.de/adbhelper/remote/api.php"
+        ));
+        assert!(!allows_plain_http("http://localhost.example.com/api.php"));
+        assert!(!allows_plain_http("http://127.0.0.10:8099/api.php"));
+        let local = allows_plain_http("http://localhost:8099/api.php");
+        assert_eq!(local, cfg!(debug_assertions));
+        assert_eq!(
+            allows_plain_http("http://127.0.0.1/api.php"),
+            cfg!(debug_assertions)
         );
     }
 

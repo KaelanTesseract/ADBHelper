@@ -36,3 +36,18 @@ php relay/tests/relay_test.php
 ```
 
 The browser-side tests (`relay/tests/*.test.mjs`) run with Node.
+
+### Local end-to-end check (headless)
+
+The Rust test `remote::e2e_tests` plays the PC (real worker and HTTP client), `relay/tests/e2e_phone.mjs` plays the phone (the page's `crypto.js`). Debug builds accept a plain `http://localhost` relay; release builds stay HTTPS-only.
+
+```bash
+# 1. a temporary relay/public/config.php (git-ignored) pointing at the test database, then:
+php -S 0.0.0.0:8099 -t relay/public
+# 2. in two shells, with the same variables (a new, empty folder each run):
+export ADBHELPER_E2E_RELAY=http://localhost:8099/api.php ADBHELPER_E2E_DIR=<empty folder>
+cargo test e2e -- --ignored --nocapture
+node relay/tests/e2e_phone.mjs
+```
+
+It covers watch, state, log, last Daily, start and stop with acks, a replayed command, and a PC restart with commands still in the relay (they are dropped: the new session has new challenges). Afterwards delete `config.php` and empty the tables.
