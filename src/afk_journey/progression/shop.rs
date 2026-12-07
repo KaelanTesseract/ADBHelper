@@ -405,7 +405,7 @@ fn commit_purchase(
     offer: &Offer,
     progress: &mut Progress<'_>,
 ) -> Result<Purchase, ActionError> {
-    progress.state.pending = true;
+    progress.state.pending = Some(progress.mode);
     driver.tap(detail, offer.button)?;
     let mut confirmed_dialog = false;
     let mut confirmed_diamonds = false;
@@ -444,7 +444,7 @@ fn commit_purchase(
                         None => driver.back()?,
                     }
                     // Nothing was confirmed, so nothing was bought.
-                    progress.state.pending = false;
+                    progress.state.pending = None;
                     progress.state.shop.slots.insert((store, slot));
                     return Ok(Purchase::Skipped);
                 }
@@ -595,13 +595,46 @@ fn letter_balance(screen: &Screen) -> Result<Option<u32>, ActionError> {
         width: 120,
         height: 30,
     };
-    // Windows OCR often omits a lone digit. Use the actual wallet font for
-    // these small balances, then fall back to OCR for multi-digit values.
+    // Windows OCR often omits a lone digit or a narrow "1". Read every digit
+    // with the actual wallet font, then fall back to OCR for multi-digit values.
     let crop = image::imageops::crop_imm(&screen.gray, badge.x, badge.y, badge.width, badge.height);
-    if let Some(digit) = wallet_digit(&crop.to_image())? {
-        return Ok(Some(digit));
+    if let Some(value) = badge_digits(&crop.to_image())? {
+        return Ok(Some(value));
     }
     Ok(amount(&screen.gray, badge)?.filter(|value| *value >= 10))
+}
+
+/// Splits the badge into its digits at the empty columns between them and
+/// reads each with the wallet font. A narrow pair such as "71" used to pass
+/// as one glyph and was read as a single wrong digit. `None` unless every
+/// digit is recognized.
+fn badge_digits(image: &GrayImage) -> Result<Option<u32>, ActionError> {
+    const MAX_DIGITS: usize = 4;
+    let lit = |x: u32| (0..image.height()).any(|y| image.get_pixel(x, y).0[0] >= 205);
+    let mut runs = Vec::new();
+    let mut start = None;
+    for x in 0..=image.width() {
+        match (start, x < image.width() && lit(x)) {
+            (None, true) => start = Some(x),
+            (Some(left), false) => {
+                runs.push((left, x - left));
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    if runs.is_empty() || runs.len() > MAX_DIGITS {
+        return Ok(None);
+    }
+    let mut value = 0;
+    for (left, width) in runs {
+        let digit = image::imageops::crop_imm(image, left, 0, width, image.height()).to_image();
+        let Some(digit) = wallet_digit(&digit)? else {
+            return Ok(None);
+        };
+        value = value * 10 + digit;
+    }
+    Ok(Some(value))
 }
 
 fn glyph(image: &GrayImage) -> Option<(GrayImage, u32)> {
@@ -720,7 +753,7 @@ pub(super) fn recruit(
     let Some(before) = letter_balance(&screen)?.filter(|value| *value > 0) else {
         return Ok(());
     };
-    progress.state.pending = true;
+    progress.state.pending = Some(progress.mode);
     driver.tap(&screen, button)?;
     let mut dismissed_max = false;
     for attempt in 0..24 {
@@ -831,6 +864,46 @@ mod tests {
                 .collect(),
             size: (1080, 1920),
         }
+    }
+
+    /// A balance badge drawn from the wallet font, one reference glyph per
+    /// digit with a small gap, like the counter beside the Invite Letter.
+    fn badge(value: &str) -> GrayImage {
+        let references = image::load_from_memory(include_bytes!(
+            "../../../assets/AFKJourney/progression/wallet_digits.png"
+        ))
+        .unwrap()
+        .to_luma8();
+        let mut badge = GrayImage::from_pixel(120, 36, Luma([0]));
+        let mut x = 4;
+        for digit in value.chars().map(|c| c.to_digit(10).unwrap()) {
+            let columns: Vec<u32> = (0..24)
+                .filter(|&cx| (0..36).any(|y| references.get_pixel(digit * 24 + cx, y).0[0] >= 205))
+                .collect();
+            let (left, right) = (columns[0], *columns.last().unwrap());
+            for cx in left..=right {
+                for y in 0..36 {
+                    badge.put_pixel(x + cx - left, y, *references.get_pixel(digit * 24 + cx, y));
+                }
+            }
+            x += right - left + 1 + 3;
+        }
+        badge
+    }
+
+    #[test]
+    fn invite_letter_balances_are_read_digit_by_digit() {
+        for value in ["71", "72", "8", "100", "10", "1"] {
+            assert_eq!(
+                badge_digits(&badge(value)).unwrap(),
+                Some(value.parse().unwrap()),
+                "{value}"
+            );
+        }
+        assert_eq!(
+            badge_digits(&GrayImage::from_pixel(120, 36, Luma([0]))).unwrap(),
+            None
+        );
     }
 
     fn invite_letter(price: u32) -> Offer {

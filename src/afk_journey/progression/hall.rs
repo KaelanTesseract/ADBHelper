@@ -605,7 +605,7 @@ pub(super) fn level_up(
         let Some((screen, button, before)) = ready_level_control(driver)? else {
             return Ok(());
         };
-        progress.state.pending = true;
+        progress.state.pending = Some(progress.mode);
         driver.tap(&screen, button)?;
         let mut unchanged = None;
         for _ in 0..8 {
@@ -616,14 +616,14 @@ pub(super) fn level_up(
                     break;
                 }
                 if after == before && unchanged == Some(before) {
-                    progress.state.pending = false;
+                    progress.state.pending = None;
                     return Ok(());
                 }
                 unchanged = Some(after);
             }
             vision::settle_cancellable(driver.cancelled)?;
         }
-        if progress.state.pending {
+        if progress.state.pending.is_some() {
             return Err(tr!("hall-the-new-resonance-level-could-not").into());
         }
     }
@@ -888,7 +888,7 @@ pub(super) fn swap(
         let dialog = driver
             .wait_for(|frame| swap_confirm(frame).is_some())?
             .ok_or_else(|| tr!("hall-the-essence-swap-confirmation-could-not").to_owned())?;
-        progress.state.pending = true;
+        progress.state.pending = Some(progress.mode);
         driver.tap(&dialog, swap_confirm(&dialog).expect("verified swap"))?;
         let result = driver
             .wait_for(|frame| frame.receipt_close().is_some())?

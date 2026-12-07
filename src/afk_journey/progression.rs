@@ -29,7 +29,8 @@ type Point = (u32, u32);
 pub struct RunState {
     completed: BTreeMap<GameMode, u32>,
     // A crash after an irreversible input can leave its outcome unknown.
-    pending: bool,
+    // Only that step stays blocked; other steps still run.
+    pending: Option<GameMode>,
     purchased_essences: Vec<String>,
     affinity_attempted: Vec<hall::HeroNameplate>,
     shop: shop::State,
@@ -184,10 +185,16 @@ impl Progress<'_> {
     }
 
     fn completed(&mut self) {
-        self.state.pending = false;
+        self.state.pending = None;
         *self.state.completed.entry(self.mode).or_default() += 1;
         (self.report)(ActivityEvent::Collected(self.mode, 1));
     }
+}
+
+/// Only the step whose irreversible input is unconfirmed stays blocked, so
+/// one unclear pull does not stop the other hero and shop steps.
+fn blocked(state: &RunState, mode: GameMode) -> bool {
+    state.pending == Some(mode)
 }
 
 pub fn run(
@@ -199,7 +206,7 @@ pub fn run(
     log: &mut impl FnMut(String),
     report: &mut dyn FnMut(ActivityEvent),
 ) -> Result<u32, ActionError> {
-    if state.pending {
+    if blocked(state, mode) {
         return Err(tr!("progression-the-previous-operation-could-not-be").into());
     }
     report(ActivityEvent::ModeOpening(mode));
@@ -225,6 +232,24 @@ pub fn run(
         }
     }
     Ok(progress.count())
+}
+
+#[test]
+fn an_unconfirmed_step_blocks_only_itself() {
+    let state = RunState {
+        pending: Some(GameMode::SinglePull),
+        ..RunState::default()
+    };
+    assert!(blocked(&state, GameMode::SinglePull));
+    for other in [
+        GameMode::CollectAffinity,
+        GameMode::LevelUpHeroes,
+        GameMode::EquipNewEquipment,
+        GameMode::Emporium,
+    ] {
+        assert!(!blocked(&state, other), "{other:?}");
+    }
+    assert!(!blocked(&RunState::default(), GameMode::SinglePull));
 }
 
 #[cfg(test)]
