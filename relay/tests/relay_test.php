@@ -84,6 +84,28 @@ $tests['get_last_is_newest_in_box_not_page_end'] = function () use ($NOW) {
     $r2 = j(get(BOX, $ids[49], $NOW));
     assert_eq(10, count($r2['msgs']));
 };
+$tests['get_last_comes_from_same_snapshot_as_page'] = function () use ($NOW) {
+    $first = j(put(BOX, blob('first'), $NOW))['id'];
+    $db2 = new PDO(
+        getenv('RELAY_TEST_DSN') ?: 'mysql:host=localhost;dbname=relay_test;charset=utf8mb4',
+        getenv('RELAY_TEST_USER') ?: 'relay',
+        getenv('RELAY_TEST_PASS') ?: 'relay-test-only',
+        [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
+    );
+    $late = 0;
+    $hook = function () use ($db2, $NOW, &$late) {
+        // a put from another connection lands between the page read and the MAX(id) read
+        $db2->prepare('INSERT INTO relay_message (box, created, body) VALUES (?, ?, ?)')
+            ->execute([hash('sha256', BOX, true), $NOW, "late"]);
+        $late = (int) $db2->lastInsertId();
+    };
+    $r = j(get(BOX, 0, $NOW, ['between_reads' => $hook]));
+    assert_true($late > $first, 'hook ran');
+    assert_eq([$first], array_column($r['msgs'], 'id'));
+    assert_eq($first, $r['last'], 'last must not include the late put');
+    $r2 = j(get(BOX, $r['last'], $NOW));
+    assert_eq([$late], array_column($r2['msgs'], 'id'), 'next poll delivers it');
+};
 $tests['invalid_box_is_400'] = function () use ($NOW) {
     foreach (['short', str_repeat('A', 44), str_repeat('+', 43), "AAAA\n" . str_repeat('A', 38)] as $bad) {
         assert_eq(400, put($bad, blob(), $NOW)['status'], 'put ' . json_encode($bad));

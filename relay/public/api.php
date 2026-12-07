@@ -161,16 +161,31 @@ function relay_dispatch(PDO $db, int $now, array $cfg, string $op, string $box, 
         return relay_response(200, ['id' => $id]);
     }
 
-    $sel = $db->prepare('SELECT id, body FROM relay_message WHERE box = ? AND id > ? AND created >= ? ORDER BY id LIMIT ' . PAGE_SIZE);
-    $sel->execute([$box, $after, $now - TTL_SECONDS]);
-    $msgs = [];
-    foreach ($sel->fetchAll(PDO::FETCH_NUM) as [$id, $blob]) {
-        $msgs[] = ['id' => (int) $id, 'msg' => relay_encode_blob((string) $blob)];
+    // Page and \`last\` are read in one snapshot: a put landing between the two reads must not show up in \`last\`
+    // without being in \`msgs\`, or clients would skip it for good.
+    $db->exec('START TRANSACTION WITH CONSISTENT SNAPSHOT');
+    try {
+        $sel = $db->prepare('SELECT id, body FROM relay_message WHERE box = ? AND id > ? AND created >= ? ORDER BY id LIMIT ' . PAGE_SIZE);
+        $sel->execute([$box, $after, $now - TTL_SECONDS]);
+        $msgs = [];
+        foreach ($sel->fetchAll(PDO::FETCH_NUM) as [$id, $blob]) {
+            $msgs[] = ['id' => (int) $id, 'msg' => relay_encode_blob((string) $blob)];
+        }
+        if (isset($cfg['between_reads']) && is_callable($cfg['between_reads'])) {
+            ($cfg['between_reads'])(); // test hook: lets a test insert from a second connection here
+        }
+        // \`last\` is the newest id in the whole box (not the end of this page), so clients can detect a full page.
+        $max = $db->prepare('SELECT MAX(id) FROM relay_message WHERE box = ? AND created >= ?');
+        $max->execute([$box, $now - TTL_SECONDS]);
+        $last = $max->fetchColumn();
+        $db->exec('COMMIT');
+    } catch (Throwable $e) {
+        try {
+            $db->exec('ROLLBACK');
+        } catch (Throwable $ignored) {
+        }
+        throw $e;
     }
-    // `last` is the newest id in the whole box (not the end of this page), so clients can detect a full page.
-    $max = $db->prepare('SELECT MAX(id) FROM relay_message WHERE box = ? AND created >= ?');
-    $max->execute([$box, $now - TTL_SECONDS]);
-    $last = $max->fetchColumn();
     return relay_response(200, [
         'msgs' => $msgs,
         'last' => $last === null || $last === false ? $after : max((int) $last, $after),

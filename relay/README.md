@@ -1,6 +1,6 @@
 # ADBHelper relay
 
-A tiny PHP + MySQL relay. The app and the phone page swap end-to-end encrypted blobs through it. The relay never sees plaintext, never reads IP addresses, and deletes every message after 5 minutes.
+A tiny PHP + MySQL relay. The app and the phone page swap end-to-end encrypted blobs through it. The relay never sees plaintext, never reads IP addresses, and no longer serves any message after 5 minutes and permanently deletes it on the next request to the relay.
 
 Files: `public/api.php` (the API), `public/index.php` + assets (the phone page), `schema.sql` (tables), `config.example.php` (template for the real `config.php`).
 

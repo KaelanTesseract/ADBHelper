@@ -316,7 +316,7 @@ Draft in German, as the site's privacy policy is German; the sentence in bracket
 >
 > Die Nachrichten sind Ende-zu-Ende verschlüsselt. Der Schlüssel wird ausschließlich auf Ihrem PC erzeugt und gelangt über den QR-Code direkt auf Ihr Smartphone; er wird nie an diesen Server übertragen. Wir können den Inhalt der Nachrichten deshalb nicht lesen.
 >
-> Das Relay speichert ausschließlich die verschlüsselten Nachrichten, eine aus dem Schlüssel abgeleitete und zusätzlich gehashte Postfachkennung sowie den Zeitpunkt des Eingangs. Jede Nachricht wird spätestens nach 5 Minuten gelöscht. Das Relay speichert keine IP-Adressen, setzt keine Cookies und kennt keine Benutzerkonten. [Hoster-Satz aus §13, entfällt, wenn die Protokollierung abgeschaltet ist.]
+> Das Relay speichert ausschließlich die verschlüsselten Nachrichten, eine aus dem Schlüssel abgeleitete und zusätzlich gehashte Postfachkennung sowie den Zeitpunkt des Eingangs. Jede Nachricht wird nach spätestens 5 Minuten nicht mehr ausgeliefert und bei der nächsten Anfrage an das Relay endgültig gelöscht. Das Relay speichert keine IP-Adressen, setzt keine Cookies und kennt keine Benutzerkonten. [Hoster-Satz aus §13, entfällt, wenn die Protokollierung abgeschaltet ist.]
 >
 > Die Webseite der Fernsteuerung speichert den Schlüssel im lokalen Speicher Ihres Browsers (localStorage), damit Sie die Verbindung nicht bei jedem Aufruf neu herstellen müssen. Diese Speicherung ist für die von Ihnen ausdrücklich gewünschte Funktion unbedingt erforderlich (§ 25 Abs. 2 Nr. 2 TDDDG). Mit „Diesen PC vergessen" auf der Seite löschen Sie ihn.
 >

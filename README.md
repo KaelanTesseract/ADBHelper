@@ -147,7 +147,7 @@ Optional and **off by default**: while it is off, ADBHelper opens no connection 
 - **Pair:** switch on **Settings → Remote control**, then scan the QR code with your phone or open the copied link on it. Bookmark the page or add it to your home screen to open it again later.
 - **On the phone:** see the device, the running action, Daily progress and the log; start Daily, AFK Stages, Season Legend Trial, Union Campaign, Dura's Trials, Arena, Supreme Arena or Dream Realm; stop the run; view the last Daily result.
 - **PC only:** Hero Scan, Guild Manager Scan, Fishing, settings, the Daily routine editor, device connection and updates.
-- **Privacy:** messages pass through a small relay on dennis-guse.de and are end-to-end encrypted; the key is created on your PC and never sent to the server, and the relay deletes every message after 5 minutes. Details (German): [relay/PRIVACY.de.md](relay/PRIVACY.de.md).
+- **Privacy:** messages pass through a small relay on dennis-guse.de and are end-to-end encrypted; the key is created on your PC and never sent to the server, and the relay stops serving every message after 5 minutes and permanently deletes it on the next request to the relay. Details (German): [relay/PRIVACY.de.md](relay/PRIVACY.de.md).
 - **Keep the link private:** the bookmark URL contains the key to your PC. Do not sync it to shared browsers or other people's devices (bookmark sync in Chrome or iCloud copies it), and do not share screenshots of the QR code. If a phone is lost or the link was shared, choose **Generate new code**; all paired phones are disconnected.
 
 ## Progress and recovery
