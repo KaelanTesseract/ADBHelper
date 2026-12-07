@@ -44,8 +44,8 @@ header('Content-Type: text/html; charset=utf-8');
       <p id="cmd-status" class="muted"></p>
     </div>
     <div class="card">
-      <h2 id="h-log"></h2>
-      <div id="log" class="log" role="log" aria-live="polite"></div>
+      <h2 id="h-activity"></h2>
+      <div id="activity" class="activity" aria-live="polite"></div>
     </div>
     <div class="card">
       <div class="row">

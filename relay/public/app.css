@@ -170,21 +170,63 @@ button.link {
   padding: 8px 0;
 }
 
-.log {
-  background: var(--section);
-  border: 1px solid var(--border);
-  border-radius: 2px;
-  height: 45vh;
-  min-height: 200px;
-  overflow-y: auto;
-  padding: 6px 8px;
-  font: 12px/1.45 ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
+.activity {
   overflow-wrap: anywhere;
 }
 
-.log .time {
+.mode-card {
+  background: var(--section);
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  padding: 8px 10px;
+  margin: 0 0 8px;
+}
+
+.mode-card:last-child {
+  margin-bottom: 0;
+}
+
+.mode-card.active {
+  background: var(--active);
+  border-color: var(--accent-edge);
+}
+
+.mode-head {
   color: var(--text-2);
-  margin-right: 8px;
+  font-size: 12px;
+  margin: 0 0 2px;
+}
+
+.mode-name {
+  margin: 0 0 4px;
+}
+
+.mode-name.current {
+  color: var(--accent);
+}
+
+.metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  border-top: 1px solid var(--border);
+  padding-top: 6px;
+}
+
+.metric {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.metric-label {
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.metric-value {
+  color: var(--accent);
+  font-size: 18px;
 }
 
 .daily .ok {

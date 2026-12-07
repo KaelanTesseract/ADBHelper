@@ -50,4 +50,4 @@ cargo test e2e -- --ignored --nocapture
 node relay/tests/e2e_phone.mjs
 ```
 
-It covers watch, state, log, last Daily, start and stop with acks, a replayed command, and a PC restart with commands still in the relay (they are dropped: the new session has new challenges). Afterwards delete `config.php` and empty the tables.
+It covers watch, state, the activity view, last Daily, start and stop with acks, a replayed command, and a PC restart with commands still in the relay (they are dropped: the new session has new challenges). Afterwards delete `config.php` and empty the tables.

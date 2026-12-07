@@ -448,6 +448,7 @@ app-dashboard-attempts = VERSUCHE
 app-dashboard-completed = ABGESCHLOSSEN
 app-dashboard-wins = SIEGE
 app-dashboard-cleared = GECLEART
+app-dashboard-sweeps = SWEEPS
 app-dashboard-copy-export-path = Exportpfad kopieren
 app-dashboard-recovering = NEUSTART
 app-dashboard-running = LÄUFT

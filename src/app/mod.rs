@@ -41,7 +41,7 @@ use crate::design_system::{
     TypeTokens,
 };
 use crate::localization::{tr, Language};
-use crate::remote::protocol::{LastDailyMessage, LogLine, StateMessage};
+use crate::remote::protocol::{LastDailyMessage, StateMessage};
 use crate::remote::worker::{RemoteHandle, RemoteStatus};
 use crate::routine::{Action as StageAction, DailyCategory, Routine};
 use crate::updater;
@@ -284,10 +284,9 @@ pub struct PlayerApp {
     remote_status: RemoteStatus,
     /// The state last sent to the worker; `None` sends the next one at once.
     remote_sent_state: Option<StateMessage>,
-    /// Running number of the last log line.
-    log_counter: u64,
-    /// The newest numbered log lines for the phone.
-    remote_log: VecDeque<LogLine>,
+    /// When the state last went to the worker; activity changes go out at
+    /// most once per second.
+    remote_sent_at: Option<Instant>,
     /// Result of the last Daily of this session.
     last_daily: Option<LastDailyMessage>,
     /// The Settings switch; saved in `settings.json`, the secret is not.
@@ -402,8 +401,7 @@ impl PlayerApp {
             remote: None,
             remote_status: RemoteStatus::Connecting,
             remote_sent_state: None,
-            log_counter: 0,
-            remote_log: VecDeque::new(),
+            remote_sent_at: None,
             last_daily: None,
             remote_enabled: false,
             remote_ui: remote_settings::RemoteUi::default(),
@@ -527,8 +525,7 @@ impl PlayerApp {
             remote: None,
             remote_status: RemoteStatus::Connecting,
             remote_sent_state: None,
-            log_counter: 0,
-            remote_log: VecDeque::new(),
+            remote_sent_at: None,
             last_daily: None,
             remote_enabled: false,
             remote_ui: remote_settings::RemoteUi::default(),
@@ -573,7 +570,7 @@ impl PlayerApp {
 
     fn log(&mut self, message: impl Into<String>) {
         let stamp = crate::logfile::Stamp::now();
-        self.record(&stamp, message.into());
+        record_log(&mut self.log_file, &mut self.logs, &stamp, message.into());
     }
 
     fn refresh_devices(&self) {
@@ -618,7 +615,9 @@ impl PlayerApp {
                 Event::Devices(Err(error)) => {
                     self.log(tr!("app-adb-device-discovery-failed-error", error = error))
                 }
-                Event::Log(stamp, message) => self.record(&stamp, message),
+                Event::Log(stamp, message) => {
+                    record_log(&mut self.log_file, &mut self.logs, &stamp, message)
+                }
                 Event::RecoveryStatus(message) => {
                     self.log(&message);
                     self.recovery_notice = Some(message);
@@ -779,7 +778,7 @@ impl eframe::App for PlayerApp {
         self.receive_events(context);
         self.handle_remote();
         if self.remote.is_some() {
-            // Keeps the log feed and the state moving while minimized.
+            // Keeps the state moving while minimized.
             context.request_repaint_after(Duration::from_secs(1));
         }
     }

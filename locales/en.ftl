@@ -448,6 +448,7 @@ app-dashboard-attempts = ATTEMPTS
 app-dashboard-completed = COMPLETED
 app-dashboard-wins = WINS
 app-dashboard-cleared = CLEARED
+app-dashboard-sweeps = SWEEPS
 app-dashboard-copy-export-path = Copy export path
 app-dashboard-recovering = RECOVERING
 app-dashboard-running = RUNNING

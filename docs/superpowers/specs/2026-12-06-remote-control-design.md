@@ -6,13 +6,13 @@ Calls made while writing this document (not decided by Dennis) are marked **[cal
 
 ## 1. Why
 
-Dennis wants to control ADBHelper from his phone as if he were sitting at the PC: start and stop the Daily and single actions, see what is running, read the live log, and see how the last Daily went. ADBHelper is public, so this has to work for **every** user, with no VPN, no port forwarding and no extra software, and it must never become a way into anyone's PC.
+Dennis wants to control ADBHelper from his phone as if he were sitting at the PC: start and stop the Daily and single actions, see what is running, follow the same Activity panel the PC shows, and see how the last Daily went. ADBHelper is public, so this has to work for **every** user, with no VPN, no port forwarding and no extra software, and it must never become a way into anyone's PC.
 
 ## 2. Goals, non-goals, anti-goals
 
 ### Goals
 
-- A phone web page that shows: emulator connected or not, the running action and Daily step, the live log, the result of the last Daily; and lets the user start the Daily or a single action and stop it.
+- A phone web page that shows: emulator connected or not, the running action and Daily step, the PC's Activity panel (current or last game mode and the counters per mode), the result of the last Daily; and lets the user start the Daily or a single action and stop it.
 - Works behind CGNAT/DS-Lite, on mobile data, without installing anything on the phone.
 - Pairing by QR code; access by a per-installation key (a token, not a login).
 - End-to-end encrypted and authenticated. The relay sees only opaque blobs.
@@ -56,7 +56,7 @@ static page + JS     --HTTPS-->    api.php: put/get opaque blobs  <--HTTPS--   r
  + localStorage)                    TTL 5 min, no IPs, no logs
 ```
 
-Two mailboxes per installation: **to-PC** (commands) and **to-phone** (state, log, acknowledgements). Mailbox IDs and keys are derived from one random secret that exists only on the PC and on paired phones.
+Two mailboxes per installation: **to-PC** (commands) and **to-phone** (state with the activity, acknowledgements). Mailbox IDs and keys are derived from one random secret that exists only on the PC and on paired phones.
 
 ## 6. Cryptography and message format
 
@@ -68,7 +68,7 @@ Two mailboxes per installation: **to-PC** (commands) and **to-phone** (state, lo
 | info string | Value | Use |
 |---|---|---|
 | `box-to-pc` | `B_pc` | mailbox ID for commands |
-| `box-to-phone` | `B_phone` | mailbox ID for state/log |
+| `box-to-phone` | `B_phone` | mailbox ID for state |
 | `key-to-pc` | `K_pc` | AES-256-GCM key, phone → PC |
 | `key-to-phone` | `K_phone` | AES-256-GCM key, PC → phone |
 
@@ -86,7 +86,7 @@ AAD  = "adbhelper-remote-v1/to-pc"   or   "adbhelper-remote-v1/to-phone"
 
 - `0x01` = format version. Unknown versions are dropped.
 - **[call] Nonce = 12 random bytes** per message. Several phones share the key and the page can reload at any time, so a counter-based nonce would need shared state; with random nonces a collision is negligible at this message volume (2^32 messages per key ≈ 136 years at 1 msg/s), and "Generate new code" resets the key anyway.
-- Max blob size: 16 KiB after base64. Larger plaintexts (log catch-up) are split by the sender.
+- Max blob size: 16 KiB after base64. The PC keeps every plaintext within 12 000 bytes (`MAX_OUTGOING_PLAINTEXT`); a `state` that would be larger drops the oldest inactive activity cards first (see §6.3).
 
 ### 6.3 Plaintext (JSON inside the ciphertext)
 
@@ -98,7 +98,7 @@ Phone → PC (`to-pc`):
 
 | `t` | Fields | Needs valid challenge |
 |---|---|---|
-| `watch` | `log_after` (last log number the phone has, or -1) | no |
+| `watch` | – | no |
 | `start` | `a` (action id, see §7) | yes |
 | `stop` | – | yes |
 | `last_daily` | – | no |
@@ -112,14 +112,18 @@ PC → phone (`to-phone`):
   "ch": "<challenge>", "device": { "connected": true, "name": "127.0.0.1:16384" },
   "busy": true, "action": "daily", "daily": { "step": 3, "steps": ["AFK Stages", "..."] },
   "actions": [ { "id": "daily", "label": "Daily" }, "..." ],
-  "log": [ { "n": 1201, "time": "12:03:04", "text": "..." } ],
+  "activity": { "header": "CURRENT GAME MODE", "mode": "AFK Stages", "mode_is_label": true, "sub": null,
+    "cards": [ { "label": "AFK Stages", "active": true,
+                 "metrics": [ { "label": "ATTEMPTS", "value": "12" }, { "label": "CLEARED", "value": "9" } ],
+                 "note": null }, "..." ] },
   "acks": [ { "id": "<cmd id>", "ok": false, "msg": "Another action is running." } ] }
 ```
 
 and `{ "t": "last_daily", "s", "q", ... "result": { "finished": "...", "stopped": false, "steps": [ { "label", "ok", "error" } ], "stats": [ { "mode", "attempts", "cleared", "wins", "losses" } ] } }`.
 
 - `actions` and all labels come from the PC in the PC's language (`tr!`), so the phone matches what the PC shows.
-- `log` carries the new lines since the last message, each with a monotonic number `n`.
+- `activity` is the PC's Activity panel as display-ready text, built by the same function (`activity_view` in `src/activity.rs`) that the Windows panel draws from, so the two cannot drift: `header` is "CURRENT GAME MODE" while a run is going, otherwise "LAST GAME MODE"; `mode` is the mode label (`mode_is_label: true`), "Opening game mode …" with the target in `sub`, or "No mode started yet"; `cards` has one entry per mode of the run in the panel's order, with `active` for the mode that is running and the panel's counters as `label`/`value` pairs (values already formatted), plus `note` for the reason Diamond Hourglasses stopped. All texts are in the PC's UI language. There is no log on the phone; the PC log window and the log file stay on the PC.
+- If a `state` would exceed 12 000 bytes, the PC drops the inactive cards of the modes that appeared first in the run, then (only if still needed) the remaining ones. The running mode's card goes last.
 
 ### 6.4 Replay protection
 
@@ -136,7 +140,7 @@ The remote worker parses only: valid base64url → version byte `0x01` → GCM o
 Remote commands map to a fixed Rust enum, nothing else:
 
 ```text
-RemoteCommand::Watch { log_after }
+RemoteCommand::Watch
 RemoteCommand::Start(RemoteAction)
 RemoteCommand::Stop
 RemoteCommand::LastDaily
@@ -179,14 +183,14 @@ New section "Remote control" in `src/app/settings_page.rs` (all texts `tr!`, en 
 
 - New module `src/remote/` (`crypto.rs`, `protocol.rs`, `worker.rs`). One background thread, started when the switch goes on, stopped (and joined or detached) when it goes off. While off: no thread, no request.
 - HTTP with the existing `ureq` setup (`https_only`, `User-Agent: ADBHelper/<version>`, no other headers), timeouts 10 s, response body capped at 256 KiB. Relay base URL is a constant (`https://dennis-guse.de/adbhelper/remote/api.php`), not configurable.
-- The worker sends validated `RemoteCommand`s to the app over a channel and calls `ctx.request_repaint()`. The app sends `RemoteUpdate`s (state snapshot, new log lines, acks, last-Daily result) back over a second channel.
+- The worker sends validated `RemoteCommand`s to the app over a channel and calls `ctx.request_repaint()`. The app sends `RemoteUpdate`s (state snapshot including the activity view, acks, last-Daily result) back over a second channel.
 - Errors (relay down, 429, 503) are retried with backoff (2 s, 4 s, … max 60 s) and shown in the status line; they never stop the app or a running action.
 
 ### 8.4 Minimized window (important finding)
 
 Today `receive_events` runs inside `App::ui`, and the code comment in `src/app/mod.rs` already notes the event queue is drained "much later, for example while it is minimized". eframe 0.37 does not run `ui` while the window is minimized, but it does run `App::logic` (also on `request_repaint` from another thread). So:
 
-- Move event draining (`receive_events`) and the handling of remote commands into `App::logic`. Then commands from the phone are acted on, and log lines reach the phone, while ADBHelper is minimized, which is exactly the use case.
+- Move event draining (`receive_events`) and the handling of remote commands into `App::logic`. Then commands from the phone are acted on, and the state and activity reach the phone, while ADBHelper is minimized, which is exactly the use case.
 - `start_action` must not touch UI state that needs a frame; it does not today (it sets fields and spawns the worker), but the builder must confirm.
 
 ### 8.5 Executing commands
@@ -199,7 +203,7 @@ Today `receive_events` runs inside `App::ui`, and the code comment in `src/app/m
 
 - The PC publishes to `to-phone` **only while a phone is watching**: after a `watch`, for 60 s. The page sends `watch` every 20 s while it is visible. Nobody watching → no state traffic.
 - While watched: a `state` message when something changed (at most one per second), otherwise a heartbeat every 10 s (carries the rotating challenge).
-- Log: every line that goes to the PC log window also goes into a ring buffer of the last 300 lines with a running number. A `watch` with `log_after` gets the missing lines (split into several messages if over 16 KiB).
+- Activity: the app hands the worker a new `state` whenever the activity view differs from the one last sent, at most once per second; changes to anything else in the state (a start, the end of a run after a stop, device, Daily step) go out at once together with the current activity. A fresh `watch` is answered with the current state right away.
 - Last Daily: kept in memory from the end of the last Daily run in this ADBHelper session (step results from `failed_steps`/`RoutineOutcome`, stats from `RunActivity`). **[call]** Not persisted across restarts in v1; the phone shows "No Daily since ADBHelper started".
 
 ## 9. Phone web page
@@ -219,7 +223,7 @@ Permissions-Policy: camera=(), microphone=(), geolocation=()
 Cache-Control: no-store
 ```
 
-- No inline scripts or styles, no `eval`, no `innerHTML`: every text from the PC (log, labels, errors) is set with `textContent`.
+- No inline scripts or styles, no `eval`, no `innerHTML`: every text from the PC (activity, labels, errors) is set with `textContent`.
 - UI texts of the page itself in English and German, chosen by `navigator.language`.
 
 ### 9.2 Pairing and storage
@@ -232,7 +236,7 @@ Cache-Control: no-store
 ### 9.3 Behaviour
 
 - Polls `to-phone` every 1 s while the page is visible (Page Visibility API); stops when hidden; sends `watch` on becoming visible and every 20 s.
-- Shows: connection line ("ADBHelper 0.8.0 · updated 2 s ago" or "No answer from ADBHelper for 45 s – is it running with remote control on? Was a new code generated?"), emulator status, running action and Daily step, Start buttons (from `actions`) and Stop, live log (auto-scroll, last 300 lines), last Daily result.
+- Shows: connection line ("ADBHelper 0.8.0 · updated 2 s ago" or "No answer from ADBHelper for 45 s – is it running with remote control on? Was a new code generated?"), emulator status, running action and Daily step, Start buttons (from `actions`) and Stop, the activity as cards like on the PC (a card with the current or last game mode, then one card per mode with "label value" rows, the running mode highlighted; before the first state it shows the PC's empty text "No mode started yet"), last Daily result.
 - Start/Stop buttons are disabled until a fresh `state` (with challenge) has arrived; after a click they wait for the ack (timeout 15 s → "No confirmation").
 - If `proto` is newer than the page knows: "Please reload the page"; if older: "Please update ADBHelper".
 
@@ -293,7 +297,7 @@ Counted per hashed mailbox and per minute in `relay_rate` (`INSERT … ON DUPLIC
 | Limit | Start value **[call]** | Reason |
 |---|---|---|
 | reads per mailbox per minute | 600 | PC + up to 5 phones polling at 1/s with headroom |
-| writes per mailbox per minute | 120 | state at most 1/s plus log catch-up and commands |
+| writes per mailbox per minute | 120 | state at most 1/s plus commands |
 | writes, all mailboxes, per minute | 6 000 | protects the shared host from flooding with random mailbox IDs |
 | reads, all mailboxes, per minute | 30 000 | caps the PHP/MySQL load from idle polling of many PCs; over it → `429` with `Retry-After` |
 | rows in `relay_message` | 20 000 | storage cap: worst case 20 000 × 12 KB ≈ 240 MB, typical rows are far smaller; builder adjusts to the webspace quota |
@@ -371,7 +375,7 @@ Hoster sentence for §11: *„Beim Aufruf dieser Website verarbeitet unser Hosti
 - Module and function layout inside `src/remote/`, the exact `start_action` result type, how the remote worker shares state with the app (channels as sketched, or a small shared snapshot).
 - Moving `receive_events` into `App::logic` without breaking the existing UI (verify with a minimized-window hand test, only with Dennis's go).
 - Shared test vectors: a JSON file with a fixed `S`, the derived mailbox IDs and keys, and a sample blob; a Rust unit test checks them, and the page has a small self-test that a developer can run in the browser console.
-- Rust tests for: derivation, seal/open round trip, wrong key/AAD/version rejected, challenge acceptance (current, previous, expired), command-ID dedup, allowlist mapping, size caps.
+- Rust tests for: derivation, seal/open round trip, wrong key/AAD/version rejected, challenge acceptance (current, previous, expired), command-ID dedup, allowlist mapping, size caps (including the activity card cap), `activity_view` for collection, PvP and Dream Realm modes, running and finished runs and no run.
 - PHP: `php -l`, a small script that exercises put/get, limits and TTL against a local MySQL.
 - Look of the phone page and of the settings section within the design system.
 - Exact `tr!` ids and wording; English README/wiki section; patch notes.

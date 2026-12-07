@@ -47,7 +47,6 @@ class Phone {
     this.state = null;
     this.lastDaily = null;
     this.acks = []; // every ack seen, in order
-    this.log = [];
     this.lastWatch = 0;
   }
 
@@ -62,8 +61,7 @@ class Phone {
   }
 
   async watch() {
-    const after = this.log.length ? this.log[this.log.length - 1].n : -1;
-    await this.put({ t: "watch", id: randomId(), dev: DEV, log_after: after });
+    await this.put({ t: "watch", id: randomId(), dev: DEV });
     this.lastWatch = Date.now();
   }
 
@@ -83,7 +81,6 @@ class Phone {
     if (msg.s !== this.session) {
       this.session = msg.s;
       this.lastQ = -1;
-      this.log = [];
     }
     if (msg.q <= this.lastQ) return;
     this.lastQ = msg.q;
@@ -92,9 +89,6 @@ class Phone {
       return;
     }
     this.state = msg;
-    for (const line of msg.log) {
-      if (!this.log.length || line.n > this.log[this.log.length - 1].n) this.log.push(line);
-    }
     for (const ack of msg.acks) this.acks.push(ack);
   }
 
@@ -130,7 +124,7 @@ async function main() {
   const secret = readFileSync(await waitFile("secret"), "utf8").trim();
   const phone = new Phone(await deriveKeys(secret));
 
-  // Phase 1: pair, watch, last Daily, start, stop, log.
+  // Phase 1: pair, watch, last Daily, start, stop, activity.
   await phone.watch();
   const first = await phone.until("first state", () => phone.state);
   assert.equal(first.proto, 1);
@@ -140,7 +134,11 @@ async function main() {
     first.actions.map((a) => a.id),
     ["daily", "afk_stages", "legend_trial", "union_campaign", "duras_trials", "arena", "supreme_arena", "dream_realm"],
   );
-  await phone.until("log catch-up", () => phone.log.some((l) => l.text === "ADBHelper ready"));
+  assert.equal(first.log, undefined, "no log in the state any more");
+  assert.equal(typeof first.activity.header, "string");
+  assert.equal(first.activity.mode_is_label, false, "no mode started yet");
+  assert.ok(first.activity.mode.length > 0, "empty state text from the PC");
+  assert.deepEqual(first.activity.cards, []);
   log(`state ok: session ${first.s.slice(0, 6)}…, ver ${first.ver}, device ${first.device.name}`);
 
   await phone.put({ t: "last_daily", id: randomId(), dev: DEV });
@@ -152,8 +150,18 @@ async function main() {
   const start = await phone.command("start", { a: "arena" });
   assert.equal(start.ack.ok, true, `start ack: ${start.ack.msg}`);
   await phone.until("busy arena", () => phone.state.busy && phone.state.action === "arena");
-  await phone.until("start log line", () => phone.log.some((l) => l.text === `arena started from phone ${DEV}`));
-  log("start arena acked, state busy, log line seen");
+  const running = await phone.until("arena activity", () => {
+    const card = phone.state.activity.cards.find((c) => c.label === "Arena");
+    return card && card.active && phone.state.activity;
+  });
+  assert.equal(running.mode, "Arena");
+  assert.equal(running.mode_is_label, true);
+  assert.deepEqual(
+    running.cards[0].metrics.map((m) => m.value),
+    ["1", "1"],
+    "one attempt, one win",
+  );
+  log("start arena acked, state busy, activity card active:", JSON.stringify(running.cards[0]));
 
   // Replay of the exact same blob inside the challenge window: must be dropped (seen id).
   await phone.putRaw(start.blob);
@@ -161,10 +169,13 @@ async function main() {
   const stop = await phone.command("stop");
   assert.equal(stop.ack.ok, true, `stop ack: ${stop.ack.msg}`);
   await phone.until("idle again", () => !phone.state.busy);
-  await phone.until("stop log line", () => phone.log.some((l) => l.text === `Stop requested from phone ${DEV}`));
+  const finished = phone.state.activity;
+  assert.notEqual(finished.header, running.header, "LAST instead of CURRENT GAME MODE");
+  assert.equal(finished.mode, "Arena");
+  assert.equal(finished.cards[0].active, false, "no card is active after the run");
   assert.equal(phone.acks.filter((a) => a.id === start.id).length, 1, "replayed start was dropped");
   log("stop acked, state idle, replayed start dropped");
-  log("log:", phone.log.map((l) => `${l.n} ${l.text}`).join(" | "));
+  log("activity after stop:", JSON.stringify(finished));
 
   const oldSession = phone.state.s;
   const oldCh = phone.state.ch;

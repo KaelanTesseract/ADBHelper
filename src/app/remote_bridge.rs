@@ -1,8 +1,9 @@
 //! The app side of remote control (spec §8.4–§8.6): runs phone commands
 //! through the same paths as the dashboard buttons and feeds the worker with
-//! state, numbered log lines, acks and the last Daily.
+//! state (including the Activity panel), acks and the last Daily.
 
 use super::*;
+use crate::activity::activity_view;
 use crate::remote::protocol::{
     Ack, ActionInfo, DailyProgress, DailyResult, DeviceInfo, ModeStats, RemoteAction,
     RemoteCommand, StepResult, PROTO,
@@ -11,8 +12,8 @@ use crate::remote::worker::{AppUpdate, WorkerEvent};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 
-/// Log lines kept for the phone (the worker keeps the same number).
-const REMOTE_LOG_LINES: usize = 300;
+/// Changes that only touch the Activity panel go out at most this often.
+const ACTIVITY_INTERVAL: Duration = Duration::from_secs(1);
 
 /// Who asked for a stop; the log names the phone.
 pub(super) enum StopSource {
@@ -38,14 +39,9 @@ impl PlayerApp {
     /// Takes over a started worker. Its `wake` should be `ctx.request_repaint()`
     /// so `logic` runs (and drains its commands) even while minimized.
     ///
-    /// The worker gets the log lines and the last Daily kept so far; the state
-    /// follows with the next `handle_remote`.
+    /// The worker gets the last Daily kept so far; the state follows with the
+    /// next `handle_remote`.
     pub(super) fn attach_remote(&mut self, handle: RemoteHandle) {
-        if !self.remote_log.is_empty() {
-            let _ = handle
-                .updates
-                .send(AppUpdate::Log(self.remote_log.iter().cloned().collect()));
-        }
         let _ = handle.updates.send(AppUpdate::LastDaily(
             self.last_daily
                 .clone()
@@ -54,6 +50,7 @@ impl PlayerApp {
         self.remote = Some(handle);
         self.remote_status = RemoteStatus::Connecting;
         self.remote_sent_state = None;
+        self.remote_sent_at = None;
     }
 
     /// Stops the worker; nothing is sent any more.
@@ -63,6 +60,7 @@ impl PlayerApp {
         }
         self.remote_status = RemoteStatus::Connecting;
         self.remote_sent_state = None;
+        self.remote_sent_at = None;
     }
 
     /// Runs the phone's commands and sends the state when it changed. Called
@@ -98,9 +96,16 @@ impl PlayerApp {
             return;
         }
         let state = self.remote_state();
-        if self.remote_sent_state.as_ref() != Some(&state) {
+        let now = Instant::now();
+        if state_due(
+            self.remote_sent_state.as_ref(),
+            &state,
+            self.remote_sent_at,
+            now,
+        ) {
             self.send_remote(AppUpdate::State(state.clone()));
             self.remote_sent_state = Some(state);
+            self.remote_sent_at = Some(now);
         }
     }
 
@@ -113,7 +118,7 @@ impl PlayerApp {
         match command {
             RemoteCommand::Start(action) => Some(self.start_from_phone(dev, action)),
             RemoteCommand::Stop => Some(self.request_stop(StopSource::Phone { dev: dev.into() })),
-            RemoteCommand::Watch { .. } | RemoteCommand::LastDaily => None,
+            RemoteCommand::Watch | RemoteCommand::LastDaily => None,
         }
     }
 
@@ -179,7 +184,7 @@ impl PlayerApp {
                     label: remote.action().label().into(),
                 })
                 .collect(),
-            log: Vec::new(),
+            activity: activity_view(&self.activity),
             acks: Vec::new(),
         }
     }
@@ -200,22 +205,6 @@ impl PlayerApp {
         Ok(())
     }
 
-    /// Writes a log line to the file and the window and numbers it for the phone.
-    pub(super) fn record(&mut self, stamp: &crate::logfile::Stamp, message: String) {
-        self.log_counter += 1;
-        let line = LogLine {
-            n: self.log_counter,
-            time: stamp.time(),
-            text: message.clone(),
-        };
-        record_log(&mut self.log_file, &mut self.logs, stamp, message);
-        if self.remote_log.len() >= REMOTE_LOG_LINES {
-            self.remote_log.pop_front();
-        }
-        self.remote_log.push_back(line.clone());
-        self.send_remote(AppUpdate::Log(vec![line]));
-    }
-
     /// Keeps the result of a finished Daily for the phone's "Last Daily".
     pub(super) fn daily_finished(&mut self, run: DailyRun) {
         let stamp = crate::logfile::Stamp::now();
@@ -231,6 +220,31 @@ impl PlayerApp {
             let _ = remote.updates.send(update);
         }
     }
+}
+
+/// Whether the state goes to the worker now: the first one and every change
+/// at once (start, stop, device, Daily step, …), except changes of the
+/// Activity panel alone, which go out at most once per `ACTIVITY_INTERVAL`.
+fn state_due(
+    sent: Option<&StateMessage>,
+    state: &StateMessage,
+    sent_at: Option<Instant>,
+    now: Instant,
+) -> bool {
+    let Some(sent) = sent else {
+        return true;
+    };
+    if sent == state {
+        return false;
+    }
+    if sent.activity == state.activity {
+        return true;
+    }
+    let rest_changed = StateMessage {
+        activity: sent.activity.clone(),
+        ..state.clone()
+    } != *sent;
+    rest_changed || sent_at.is_none_or(|at| now.saturating_duration_since(at) >= ACTIVITY_INTERVAL)
 }
 
 fn ack(id: [u8; 16], result: Result<(), String>) -> Ack {
@@ -513,50 +527,6 @@ mod tests {
     }
 
     #[test]
-    fn log_lines_are_numbered_and_capped_at_300() {
-        let (mut app, _events, updates) = attached();
-        for i in 1..=305 {
-            app.log(format!("line {i}"));
-        }
-        assert_eq!(app.remote_log.len(), 300);
-        let first = app.remote_log.front().unwrap();
-        assert_eq!((first.n, first.text.as_str()), (6, "line 6"));
-        assert_eq!(app.remote_log.back().unwrap().n, 305);
-        assert_eq!(app.log_counter, 305);
-
-        // Lines from worker threads are numbered when they are recorded.
-        let stamp = crate::logfile::Stamp {
-            year: 2026,
-            month: 12,
-            day: 6,
-            hour: 3,
-            minute: 4,
-            second: 5,
-        };
-        app.sender
-            .send(Event::log_at(stamp, "from the run thread"))
-            .unwrap();
-        app.receive_events(&egui::Context::default());
-        let last = app.remote_log.back().unwrap();
-        assert_eq!(
-            (last.n, last.time.as_str(), last.text.as_str()),
-            (306, "03:04:05", "from the run thread")
-        );
-
-        let sent: Vec<LogLine> = updates
-            .try_iter()
-            .filter_map(|update| match update {
-                AppUpdate::Log(lines) => Some(lines),
-                _ => None,
-            })
-            .flatten()
-            .collect();
-        assert_eq!(sent.len(), 306);
-        assert_eq!(sent.first().unwrap().n, 1);
-        assert_eq!(sent.last().unwrap().n, 306);
-    }
-
-    #[test]
     fn daily_end_records_last_daily_result() {
         let (mut app, _events, updates) = attached();
         let stats = app.activity.modes.entry(GameMode::Arena).or_default();
@@ -630,6 +600,55 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn activity_changes_go_out_at_most_once_per_second() {
+        let (mut app, _events, updates) = attached();
+        app.handle_remote();
+        assert_eq!(states(&updates).len(), 1);
+
+        // A start goes out at once, with the new activity.
+        app.busy = true;
+        app.activity.start(GameMode::AfkStages, Instant::now());
+        app.handle_remote();
+        let sent = states(&updates);
+        assert_eq!(sent.len(), 1);
+        assert!(sent[0].busy);
+        assert_eq!(sent[0].activity, activity_view(&app.activity));
+
+        // An activity change right after waits for the next second.
+        app.activity
+            .apply(ActivityEvent::ModeEntered(GameMode::AfkStages));
+        app.handle_remote();
+        assert!(states(&updates).is_empty(), "rate limited");
+        app.remote_sent_at = Some(Instant::now() - ACTIVITY_INTERVAL);
+        app.handle_remote();
+        let sent = states(&updates);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].activity.mode, GameMode::AfkStages.label());
+        assert_eq!(sent[0].activity.cards.len(), 1);
+        assert!(sent[0].activity.cards[0].active);
+
+        // Unchanged: nothing, even after a second.
+        app.remote_sent_at = Some(Instant::now() - ACTIVITY_INTERVAL);
+        app.handle_remote();
+        assert!(states(&updates).is_empty());
+        app.remote_sent_at = Some(Instant::now());
+
+        // The end of the run goes out at once, together with the new activity.
+        app.activity
+            .apply(ActivityEvent::BattleStarted(GameMode::AfkStages));
+        app.handle_remote();
+        assert!(states(&updates).is_empty(), "rate limited");
+        app.busy = false;
+        app.activity.finish(Instant::now());
+        app.handle_remote();
+        let sent = states(&updates);
+        assert_eq!(sent.len(), 1);
+        assert!(!sent[0].busy);
+        assert!(!sent[0].activity.cards[0].active);
+        assert_eq!(sent[0].activity.cards[0].metrics[0].value, "1");
     }
 
     #[test]

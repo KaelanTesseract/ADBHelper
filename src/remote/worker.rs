@@ -1,7 +1,6 @@
 //! The remote worker (spec §8.3, §8.6): polls `to-pc`, forwards valid
 //! commands to the app and publishes state to `to-phone` while a phone watches.
 
-use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::Arc;
@@ -13,8 +12,8 @@ use ring::rand::{SecureRandom, SystemRandom};
 
 use super::crypto::{Direction, Keys, Secret};
 use super::protocol::{
-    parse_incoming, split_state, Ack, LastDailyMessage, LogLine, RemoteCommand, ReplayGuard,
-    StateMessage, MAX_OUTGOING_PLAINTEXT, PROTO,
+    fit_state, parse_incoming, Ack, LastDailyMessage, RemoteCommand, ReplayGuard, StateMessage,
+    MAX_OUTGOING_PLAINTEXT, PROTO,
 };
 use super::relay::{GetReply, PollHint, Relay, RelayError};
 
@@ -24,8 +23,6 @@ const WATCH_WINDOW: Duration = Duration::from_secs(60);
 const MIN_STATE_INTERVAL: Duration = Duration::from_secs(1);
 /// Unchanged state is repeated this often while watched (carries the challenge).
 const HEARTBEAT: Duration = Duration::from_secs(10);
-/// Lines kept for `watch` catch-up.
-const LOG_RING: usize = 300;
 /// Pending acks kept for the next message; older ones are stale anyway.
 const MAX_PENDING_ACKS: usize = 20;
 const BACKOFF_START: Duration = Duration::from_secs(2);
@@ -64,7 +61,6 @@ pub enum WorkerEvent {
 #[derive(Clone, Debug)]
 pub enum AppUpdate {
     State(StateMessage),
-    Log(Vec<LogLine>),
     Ack(Ack),
     LastDaily(LastDailyMessage),
 }
@@ -88,11 +84,8 @@ pub struct WorkerState {
     latest: Option<StateMessage>,
     dirty: bool,
     last_put: Option<Instant>,
-    log: VecDeque<LogLine>,
-    /// Highest log number already published in a state message.
-    log_sent: Option<u64>,
-    /// `log_after` of a `watch` still to be answered.
-    catch_up: Option<i64>,
+    /// A `watch` arrived that is still to be answered with a state.
+    watch_pending: bool,
     acks: Vec<Ack>,
     last_daily: Option<LastDailyMessage>,
     last_daily_wanted: bool,
@@ -123,9 +116,7 @@ impl WorkerState {
             latest: None,
             dirty: false,
             last_put: None,
-            log: VecDeque::new(),
-            log_sent: None,
-            catch_up: None,
+            watch_pending: false,
             acks: Vec::new(),
             last_daily: None,
             last_daily_wanted: false,
@@ -167,17 +158,6 @@ impl WorkerState {
                 AppUpdate::State(message) => {
                     self.latest = Some(message);
                     self.dirty = true;
-                }
-                AppUpdate::Log(lines) => {
-                    if !lines.is_empty() {
-                        self.dirty = true;
-                    }
-                    for line in lines {
-                        if self.log.len() == LOG_RING {
-                            self.log.pop_front();
-                        }
-                        self.log.push_back(line);
-                    }
                 }
                 AppUpdate::Ack(ack) => {
                     self.acks.push(ack);
@@ -240,9 +220,9 @@ impl WorkerState {
             phone_seen: self.phone_seen.clone(),
         }));
         match incoming.command {
-            RemoteCommand::Watch { log_after } => {
+            RemoteCommand::Watch => {
                 self.watch_until = Some(now + WATCH_WINDOW);
-                self.catch_up = Some(self.catch_up.map_or(log_after, |c| c.min(log_after)));
+                self.watch_pending = true;
             }
             RemoteCommand::LastDaily => self.last_daily_wanted = true,
             command @ (RemoteCommand::Start(_) | RemoteCommand::Stop) => {
@@ -278,7 +258,7 @@ impl WorkerState {
 
         if !self.is_watched(now) {
             // Nobody waits for these any more.
-            self.catch_up = None;
+            self.watch_pending = false;
             self.acks.clear();
             return Ok(());
         }
@@ -286,7 +266,7 @@ impl WorkerState {
             return Ok(());
         };
         let since_put = self.last_put.map(|at| now.saturating_duration_since(at));
-        let due = self.catch_up.is_some()
+        let due = self.watch_pending
             || match since_put {
                 None => true,
                 Some(since) => (self.dirty && since >= MIN_STATE_INTERVAL) || since >= HEARTBEAT,
@@ -295,17 +275,7 @@ impl WorkerState {
             return Ok(());
         }
 
-        let lines: Vec<LogLine> = match (self.catch_up, self.log_sent) {
-            (Some(after), _) => self
-                .log
-                .iter()
-                .filter(|l| l.n as i64 > after)
-                .cloned()
-                .collect(),
-            (None, Some(sent)) => self.log.iter().filter(|l| l.n > sent).cloned().collect(),
-            (None, None) => self.log.iter().cloned().collect(),
-        };
-        let base = StateMessage {
+        let mut message = StateMessage {
             t: "state".into(),
             s: self.session.clone(),
             q: self.q,
@@ -313,26 +283,21 @@ impl WorkerState {
             ver: VERSION.into(),
             proto: PROTO,
             ch: self.guard.current().to_string(),
-            log: Vec::new(),
             acks: self.acks.clone(),
             ..latest.clone()
         };
-        for part in split_state(base, &lines, MAX_OUTGOING_PLAINTEXT) {
-            let json = serde_json::to_vec(&part).expect("serializable");
-            relay.put(
-                &self.keys.box_to_phone,
-                &self.keys.seal(Direction::ToPhone, &json),
-            )?;
-            // Counted per stored message, so a retry never reuses a `q`.
-            self.q = part.q + 1;
-        }
+        fit_state(&mut message, MAX_OUTGOING_PLAINTEXT);
+        let json = serde_json::to_vec(&message).expect("serializable");
+        relay.put(
+            &self.keys.box_to_phone,
+            &self.keys.seal(Direction::ToPhone, &json),
+        )?;
+        // Counted per stored message, so a retry never reuses a `q`.
+        self.q += 1;
         self.last_put = Some(now);
         self.dirty = false;
-        self.catch_up = None;
+        self.watch_pending = false;
         self.acks.clear();
-        if let Some(newest) = self.log.back() {
-            self.log_sent = Some(newest.n);
-        }
         Ok(())
     }
 
@@ -468,8 +433,9 @@ impl Relay for Stoppable {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::activity::{ActivityCard, ActivityMetric, ActivityView};
     use crate::remote::protocol::{ActionInfo, DailyResult, DeviceInfo, RemoteAction};
-    use std::collections::HashMap;
+    use std::collections::{HashMap, VecDeque};
     use std::sync::atomic::AtomicUsize;
     use std::sync::mpsc::{channel, RecvTimeoutError};
     use std::sync::Mutex;
@@ -603,16 +569,31 @@ mod tests {
                 id: "daily".into(),
                 label: "Daily".into(),
             }],
-            log: Vec::new(),
+            activity: activity(Vec::new()),
             acks: Vec::new(),
         }
     }
 
-    fn line(n: u64) -> LogLine {
-        LogLine {
-            n,
-            time: "12:00:00".into(),
-            text: format!("line {n}"),
+    fn activity(cards: Vec<ActivityCard>) -> ActivityView {
+        ActivityView {
+            header: "LAST GAME MODE".into(),
+            mode: "No mode started yet".into(),
+            mode_is_label: false,
+            sub: None,
+            cards,
+        }
+    }
+
+    fn mode_card(n: u64) -> ActivityCard {
+        ActivityCard {
+            label: format!("Mode {n} {}", "y".repeat(200)),
+            active: false,
+            metrics: vec![ActivityMetric {
+                label: "ATTEMPTS".into(),
+                value: n.to_string(),
+            }],
+            note: None,
+            order: n,
         }
     }
 
@@ -643,10 +624,8 @@ mod tests {
                 .insert(&self.keys.box_to_pc, blob);
         }
 
-        fn watch(&self, log_after: i64) {
-            self.phone_sends(&format!(
-                r#"{{"t":"watch","dev":"7F3A","log_after":{log_after}}}"#
-            ));
+        fn watch(&self) {
+            self.phone_sends(r#"{"t":"watch","dev":"7F3A"}"#);
         }
 
         /// Decrypted messages the PC put to `to-phone`, in order.
@@ -702,7 +681,7 @@ mod tests {
         h.updates
             .send(AppUpdate::State(state_message(false)))
             .unwrap();
-        h.watch(-1);
+        h.watch();
         h.run(secs);
         let published = h.published();
         published.last().expect("state published")["ch"]
@@ -777,7 +756,7 @@ mod tests {
         h.run(0);
         assert!(h.published().is_empty(), "nobody watches yet");
 
-        h.watch(-1);
+        h.watch();
         h.run(1);
         assert_eq!(h.published().len(), 1);
 
@@ -823,17 +802,17 @@ mod tests {
     }
 
     #[test]
-    fn watch_catch_up_sends_missing_log_lines_and_acks() {
+    fn watch_is_answered_at_once_with_activity_and_acks() {
         let mut h = harness();
-        h.updates
-            .send(AppUpdate::State(state_message(false)))
-            .unwrap();
-        h.updates
-            .send(AppUpdate::Log((0..10).map(line).collect()))
-            .unwrap();
+        let mut state = state_message(false);
+        state.activity = activity(vec![mode_card(1)]);
+        h.updates.send(AppUpdate::State(state)).unwrap();
+        h.watch();
         h.run(0);
-        h.watch(4);
-        // An ack produced while the watch is on its way goes out with the answer.
+        assert_eq!(h.published().len(), 1);
+        // A second watch within the rate limit is still answered right away,
+        // with the ack produced while it was on its way.
+        h.watch();
         h.updates
             .send(AppUpdate::Ack(Ack {
                 id: "abc".into(),
@@ -841,45 +820,57 @@ mod tests {
                 msg: String::new(),
             }))
             .unwrap();
-        h.run(1);
-        let published = h.published();
-        let ns: Vec<u64> = published[0]["log"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|l| l["n"].as_u64().unwrap())
-            .collect();
-        assert_eq!(ns, vec![5, 6, 7, 8, 9]);
-        assert_eq!(published[0]["acks"][0]["id"], "abc");
-
-        // New lines follow with the next state message; acks are not repeated.
-        h.updates.send(AppUpdate::Log(vec![line(10)])).unwrap();
-        h.run(3);
+        h.run(0);
         let published = h.published();
         assert_eq!(published.len(), 2);
-        assert_eq!(published[1]["log"][0]["n"], 10);
-        assert_eq!(published[1]["log"].as_array().unwrap().len(), 1);
-        assert!(published[1]["acks"].as_array().unwrap().is_empty());
+        assert_eq!(
+            published[1]["activity"]["cards"][0]["label"],
+            mode_card(1).label
+        );
+        assert_eq!(
+            published[1]["activity"]["cards"][0]["metrics"][0]["value"],
+            "1"
+        );
+        assert!(published[1].get("log").is_none());
+        assert!(published[1]["activity"]["cards"][0].get("order").is_none());
+        assert_eq!(published[1]["acks"][0]["id"], "abc");
+
+        // Acks are not repeated with the next state.
+        h.updates
+            .send(AppUpdate::State(state_message(true)))
+            .unwrap();
+        h.run(2);
+        let published = h.published();
+        assert_eq!(published.len(), 3);
+        assert!(published[2]["acks"].as_array().unwrap().is_empty());
     }
 
     #[test]
-    fn log_ring_keeps_last_300_lines() {
+    fn oversized_activity_is_cut_to_one_message() {
         let mut h = harness();
-        h.updates
-            .send(AppUpdate::State(state_message(false)))
-            .unwrap();
-        h.updates
-            .send(AppUpdate::Log((0..400).map(line).collect()))
-            .unwrap();
-        h.watch(-1);
+        let mut state = state_message(true);
+        state.activity = activity((1..=200).map(mode_card).collect());
+        h.updates.send(AppUpdate::State(state)).unwrap();
+        h.watch();
         h.run(0);
-        let ns: Vec<u64> = h
-            .published()
+        let puts: Vec<String> = h
+            .relay
+            .shared
+            .lock()
+            .unwrap()
+            .puts
             .iter()
-            .flat_map(|m| m["log"].as_array().unwrap().clone())
-            .map(|l| l["n"].as_u64().unwrap())
+            .filter(|(b, _)| *b == h.keys.box_to_phone)
+            .map(|(_, blob)| blob.clone())
             .collect();
-        assert_eq!(ns, (100..400).collect::<Vec<_>>());
+        assert_eq!(puts.len(), 1);
+        let plain = h.keys.open(Direction::ToPhone, &puts[0]).unwrap();
+        assert!(plain.len() <= MAX_OUTGOING_PLAINTEXT);
+        let published = h.published();
+        let cards = published[0]["activity"]["cards"].as_array().unwrap();
+        assert!(!cards.is_empty() && cards.len() < 200);
+        // The newest cards are kept.
+        assert_eq!(cards.last().unwrap()["metrics"][0]["value"], "200");
     }
 
     #[test]
@@ -951,7 +942,7 @@ mod tests {
             h.updates.send(ack(i)).unwrap();
         }
         h.run(0);
-        h.watch(-1);
+        h.watch();
         h.run(1);
         let published = h.published();
         assert!(
@@ -978,7 +969,7 @@ mod tests {
     #[test]
     fn phone_seen_is_reported() {
         let mut h = harness();
-        h.watch(-1);
+        h.watch();
         h.run(0);
         let seen = h.statuses().into_iter().any(|s| {
             matches!(s, RemoteStatus::Ok { phone_seen: Some((dev, at)) } if dev == "7F3A" && at == h.at(0))
@@ -994,7 +985,7 @@ mod tests {
             Duration::from_secs(3),
         ));
         assert_eq!(h.run(0), Duration::from_secs(20));
-        h.watch(-1);
+        h.watch();
         assert_eq!(h.run(1), Duration::from_secs(3));
         assert_eq!(h.run(30), Duration::from_secs(3));
         assert_eq!(h.run(62), Duration::from_secs(20));

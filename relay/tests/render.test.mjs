@@ -1,7 +1,7 @@
 // Run with: node relay/tests/render.test.mjs
-// A minimal DOM stub: enough for renderLog, and loud if anything parses HTML.
+// A minimal DOM stub: enough for renderActivity, and loud if anything parses HTML.
 import assert from "node:assert/strict";
-import { renderLog, resetLog, MAX_LOG_LINES } from "../public/app.js";
+import { renderActivity } from "../public/app.js";
 
 class StubNode {
   constructor(doc, tagName) {
@@ -65,77 +65,138 @@ const descendants = (node) => node.childNodes.flatMap((c) => [c, ...descendants(
 const tests = [];
 const test = (name, fn) => tests.push([name, fn]);
 
-test("renders_log_as_text", () => {
+const EMPTY = "No mode started yet";
+
+const view = (cards, extra = {}) => ({
+  header: "CURRENT GAME MODE",
+  mode: "Arena",
+  mode_is_label: true,
+  sub: null,
+  cards,
+  ...extra,
+});
+
+const arena = (extra = {}) => ({
+  label: "Arena",
+  active: true,
+  metrics: [
+    { label: "ATTEMPTS", value: "3" },
+    { label: "WINS", value: "2" },
+  ],
+  note: null,
+  ...extra,
+});
+
+const cardsOf = (container) => container.childNodes.slice(1);
+const rows = (card) =>
+  card.childNodes
+    .find((c) => c.className === "metrics")
+    .childNodes.map((row) => row.childNodes.map((c) => c.textContent));
+
+test("renders_header_then_one_card_per_mode", () => {
+  const doc = new StubDocument();
+  const container = doc.createElement("div");
+  const rewards = { label: "AFK Rewards", active: false, metrics: [{ label: "COLLECTED", value: "1" }], note: null };
+  renderActivity(container, view([rewards, arena()]), EMPTY);
+  const [head, ...cards] = container.childNodes;
+  assert.equal(head.className, "mode-card");
+  assert.deepEqual(
+    head.childNodes.map((c) => [c.className, c.textContent]),
+    [
+      ["mode-head", "CURRENT GAME MODE"],
+      ["mode-name current", "Arena"],
+    ],
+  );
+  assert.equal(cards.length, 2);
+  assert.equal(cards[0].className, "mode-card");
+  assert.equal(cards[0].childNodes[0].textContent, "AFK Rewards");
+  assert.deepEqual(rows(cards[0]), [["COLLECTED", "1"]]);
+  assert.equal(cards[1].className, "mode-card active", "the running mode is highlighted");
+  assert.equal(cards[1].childNodes[0].className, "mode-name current");
+  assert.deepEqual(rows(cards[1]), [
+    ["ATTEMPTS", "3"],
+    ["WINS", "2"],
+  ]);
+});
+
+test("opening_mode_shows_target_and_hourglass_note", () => {
+  const doc = new StubDocument();
+  const container = doc.createElement("div");
+  const hourglasses = arena({ label: "Diamond Hourglasses", active: false, note: "Not enough diamonds." });
+  renderActivity(
+    container,
+    view([hourglasses], { mode: "Opening game mode …", mode_is_label: false, sub: "Target: Arena" }),
+    EMPTY,
+  );
+  const head = container.childNodes[0];
+  assert.deepEqual(
+    head.childNodes.map((c) => [c.className, c.textContent]),
+    [
+      ["mode-head", "CURRENT GAME MODE"],
+      ["mode-name", "Opening game mode …"],
+      ["muted", "Target: Arena"],
+    ],
+  );
+  const card = cardsOf(container)[0];
+  assert.equal(card.childNodes.at(-1).textContent, "Not enough diamonds.");
+});
+
+test("empty_state_matches_the_pc_text", () => {
+  const doc = new StubDocument();
+  const container = doc.createElement("div");
+  renderActivity(container, null, EMPTY);
+  assert.equal(container.childNodes.length, 1);
+  assert.equal(container.textContent, EMPTY);
+  // The PC's own empty state: no cards, its text shown as sent.
+  renderActivity(container, view([], { header: "LAST GAME MODE", mode: EMPTY, mode_is_label: false }), "unused");
+  assert.equal(container.childNodes.length, 1);
+  assert.equal(container.textContent, `LAST GAME MODE${EMPTY}`);
+});
+
+test("hostile_labels_stay_text", () => {
   const doc = new StubDocument();
   const container = doc.createElement("div");
   const evil = "<img src=x onerror=alert(1)>";
-  renderLog(container, [{ n: 1, time: "12:03:04", text: evil }]);
-  assert.ok(container.textContent.includes(evil));
-  assert.ok(container.textContent.includes("12:03:04"));
+  renderActivity(
+    container,
+    view([arena({ label: evil, metrics: [{ label: evil, value: `<b>${evil}</b>` }], note: evil })], {
+      header: evil,
+      mode: evil,
+      sub: evil,
+    }),
+    EMPTY,
+  );
+  const text = container.textContent;
+  assert.equal(text.split(evil).length - 1, 7, text);
   const tags = doc.created.map((node) => node.tagName);
-  assert.ok(!tags.includes("IMG"), `created ${tags}`);
+  assert.ok(!tags.includes("IMG") && !tags.includes("B"), `created ${tags}`);
   for (const node of descendants(container)) {
-    assert.ok(["DIV", "SPAN"].includes(node.tagName), node.tagName);
+    assert.ok(["DIV", "SPAN", "P"].includes(node.tagName), node.tagName);
   }
 });
 
-test("drops_duplicate_lines_by_n", () => {
+test("rerender_replaces_and_ignores_malformed_entries", () => {
   const doc = new StubDocument();
   const container = doc.createElement("div");
-  renderLog(container, [
-    { n: 1, time: "a", text: "one" },
-    { n: 2, time: "b", text: "two" },
-  ]);
-  renderLog(container, [
-    { n: 2, time: "b", text: "two" },
-    { n: 3, time: "c", text: "three" },
-    { n: 3, time: "c", text: "three" },
-  ]);
-  assert.equal(container.childNodes.length, 3);
-  assert.equal(container.childNodes[2].textContent, "cthree");
-});
-
-test("keeps_last_300_lines", () => {
-  const doc = new StubDocument();
-  const container = doc.createElement("div");
-  assert.equal(MAX_LOG_LINES, 300);
-  const lines = Array.from({ length: 350 }, (_, i) => ({ n: i + 1, time: "t", text: `l${i + 1}` }));
-  renderLog(container, lines.slice(0, 200));
-  renderLog(container, lines.slice(200));
-  assert.equal(container.childNodes.length, 300);
-  assert.equal(container.childNodes[0].textContent, "tl51");
-  assert.equal(container.childNodes[299].textContent, "tl350");
-});
-
-test("ignores_malformed_lines", () => {
-  const doc = new StubDocument();
-  const container = doc.createElement("div");
-  renderLog(container, [
-    null,
-    { n: "x", time: "t", text: "bad n" },
-    { n: 4, time: 5, text: { toString: () => "obj" } },
-    { n: 5, time: "t", text: "fine" },
-  ]);
-  assert.equal(container.childNodes.length, 1);
-  assert.equal(container.childNodes[0].textContent, "tfine");
-});
-
-test("reset_starts_a_new_session_log", () => {
-  const doc = new StubDocument();
-  const container = doc.createElement("div");
-  renderLog(container, [{ n: 9, time: "t", text: "old" }]);
-  resetLog(container);
-  assert.equal(container.childNodes.length, 0);
-  renderLog(container, [{ n: 1, time: "t", text: "new" }]);
-  assert.equal(container.childNodes.length, 1);
-});
-
-test("auto_scrolls_to_bottom", () => {
-  const doc = new StubDocument();
-  const container = doc.createElement("div");
-  const lines = Array.from({ length: 30 }, (_, i) => ({ n: i + 1, time: "t", text: "x" }));
-  renderLog(container, lines);
-  assert.equal(container.scrollTop, container.scrollHeight);
+  renderActivity(container, view([arena(), arena({ label: "Supreme Arena", active: false })]), EMPTY);
+  assert.equal(cardsOf(container).length, 2);
+  renderActivity(
+    container,
+    view([
+      null,
+      { label: 5, metrics: [] },
+      arena({ active: "yes", metrics: [null, { label: "X", value: 7 }, { label: "WINS", value: "1" }], note: 3 }),
+    ]),
+    EMPTY,
+  );
+  const cards = cardsOf(container);
+  assert.equal(cards.length, 1, "old cards are gone, broken ones skipped");
+  assert.equal(cards[0].className, "mode-card", "only `true` marks a card active");
+  assert.deepEqual(rows(cards[0]), [["WINS", "1"]]);
+  assert.equal(cards[0].childNodes.length, 2, "a non-text note is not shown");
+  // A header with the wrong types falls back to the page's empty text.
+  renderActivity(container, { header: 1, mode: null, cards: [] }, EMPTY);
+  assert.equal(container.textContent, EMPTY);
 });
 
 let failed = 0;

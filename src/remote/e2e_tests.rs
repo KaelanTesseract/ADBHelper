@@ -6,7 +6,7 @@
 //! `ADBHELPER_E2E_DIR`:
 //!
 //! - `secret` (app): the pairing secret, as in the QR code
-//! - `phase1.done` (phone): watch, last Daily, start, stop and log checked
+//! - `phase1.done` (phone): watch, last Daily, start, stop and activity checked
 //! - `worker.stopped` (app): the first worker is gone ("PC shut down")
 //! - `stale.sent` (phone): commands sent while no worker runs
 //! - `done` (phone): the restarted worker dropped them and took fresh ones
@@ -25,29 +25,29 @@ use base64::Engine;
 
 use super::crypto::Secret;
 use super::protocol::{
-    Ack, ActionInfo, DailyResult, DeviceInfo, LastDailyMessage, LogLine, ModeStats, RemoteAction,
+    Ack, ActionInfo, DailyResult, DeviceInfo, LastDailyMessage, ModeStats, RemoteAction,
     RemoteCommand, StateMessage, StepResult, PROTO,
 };
 use super::relay::HttpRelay;
 use super::worker::{AppUpdate, RemoteHandle, WorkerEvent};
+use crate::activity::{activity_view, ActivityEvent, BattleOutcome, GameMode, RunActivity};
 
 const PHASE_TIMEOUT: Duration = Duration::from_secs(180);
 
 /// The app side: keeps the state the phone sees and answers commands.
 struct FakeApp {
     busy: Option<RemoteAction>,
-    next_log: u64,
+    activity: RunActivity,
     commands: Vec<(String, RemoteCommand)>,
 }
 
 impl FakeApp {
     fn attach(handle: &RemoteHandle) -> FakeApp {
-        let mut app = FakeApp {
+        let app = FakeApp {
             busy: None,
-            next_log: 1,
+            activity: RunActivity::default(),
             commands: Vec::new(),
         };
-        app.log(handle, "ADBHelper ready".into());
         let _ = handle.updates.send(AppUpdate::State(app.state()));
         let _ = handle.updates.send(AppUpdate::LastDaily(last_daily()));
         app
@@ -76,19 +76,9 @@ impl FakeApp {
                     label: a.action().label().into(),
                 })
                 .collect(),
-            log: Vec::new(),
+            activity: activity_view(&self.activity),
             acks: Vec::new(),
         }
-    }
-
-    fn log(&mut self, handle: &RemoteHandle, text: String) {
-        let line = LogLine {
-            n: self.next_log,
-            time: "12:00:00".into(),
-            text,
-        };
-        self.next_log += 1;
-        let _ = handle.updates.send(AppUpdate::Log(vec![line]));
     }
 
     fn answer(&mut self, handle: &RemoteHandle, id: [u8; 16], dev: String, cmd: RemoteCommand) {
@@ -97,13 +87,22 @@ impl FakeApp {
         let result = match cmd {
             RemoteCommand::Start(action) if self.busy.is_none() => {
                 self.busy = Some(action);
-                self.log(handle, format!("{} started from phone {dev}", action.id()));
+                // One battle in the started mode, as the run thread would report.
+                let mode = match action {
+                    RemoteAction::Arena => GameMode::Arena,
+                    _ => GameMode::AfkStages,
+                };
+                self.activity.start(mode, Instant::now());
+                self.activity.apply(ActivityEvent::ModeEntered(mode));
+                self.activity.apply(ActivityEvent::BattleStarted(mode));
+                self.activity
+                    .apply(ActivityEvent::BattleFinished(mode, BattleOutcome::Won));
                 Ok(())
             }
             RemoteCommand::Start(_) => Err("Another action is running.".to_string()),
             RemoteCommand::Stop if self.busy.is_some() => {
                 self.busy = None;
-                self.log(handle, format!("Stop requested from phone {dev}"));
+                self.activity.finish(Instant::now());
                 Ok(())
             }
             RemoteCommand::Stop => Err("Nothing is running.".to_string()),

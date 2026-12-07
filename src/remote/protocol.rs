@@ -8,6 +8,7 @@ use base64::Engine;
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 
+use crate::activity::ActivityView;
 use crate::routine::Action;
 
 /// Largest plaintext the PC parses from the phone.
@@ -78,7 +79,7 @@ impl RemoteAction {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RemoteCommand {
-    Watch { log_after: i64 },
+    Watch,
     Start(RemoteAction),
     Stop,
     LastDaily,
@@ -101,7 +102,6 @@ struct RawIncoming {
     ch: Option<String>,
     dev: Option<String>,
     a: Option<String>,
-    log_after: Option<i64>,
 }
 
 fn valid_dev(dev: &str) -> bool {
@@ -129,9 +129,7 @@ pub fn parse_incoming(plaintext: &[u8]) -> Option<Incoming> {
         None => [0; 16],
     };
     let command = match raw.t.as_str() {
-        "watch" => RemoteCommand::Watch {
-            log_after: raw.log_after.unwrap_or(-1),
-        },
+        "watch" => RemoteCommand::Watch,
         "start" => RemoteCommand::Start(RemoteAction::from_id(&raw.a?)?),
         "stop" => RemoteCommand::Stop,
         "last_daily" => RemoteCommand::LastDaily,
@@ -204,7 +202,7 @@ impl ReplayGuard {
         self.rotate_if_due(now);
         if matches!(
             incoming.command,
-            RemoteCommand::Watch { .. } | RemoteCommand::LastDaily
+            RemoteCommand::Watch | RemoteCommand::LastDaily
         ) {
             return true;
         }
@@ -242,13 +240,6 @@ fn new_challenge(rng: &SystemRandom) -> String {
 }
 
 // ---------------------------------------------------------------- outgoing
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-pub struct LogLine {
-    pub n: u64,
-    pub time: String,
-    pub text: String,
-}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Ack {
@@ -292,7 +283,8 @@ pub struct StateMessage {
     pub action: Option<String>,
     pub daily: Option<DailyProgress>,
     pub actions: Vec<ActionInfo>,
-    pub log: Vec<LogLine>,
+    /// The Activity panel of the PC, display-ready.
+    pub activity: ActivityView,
     pub acks: Vec<Ack>,
 }
 
@@ -331,73 +323,33 @@ pub struct LastDailyMessage {
     pub result: Option<DailyResult>,
 }
 
-/// Splits a state message so each serialized part stays within `limit` plaintext bytes.
-///
-/// Every part repeats the full state; the log lines are distributed in order, acks
-/// only travel with the first part. Part `i` gets `q = base.q + i`, so the caller
-/// must advance its counter by the number of parts returned.
-pub fn split_state(base: StateMessage, log: &[LogLine], limit: usize) -> Vec<StateMessage> {
-    let mut head = StateMessage {
-        log: Vec::new(),
-        ..base
-    };
-    // Slack for the `q` counter growing by a few digits.
-    let base_len = serde_json::to_vec(&head).expect("serializable").len() + 20;
-    let acks = std::mem::take(&mut head.acks);
-    let acks_len = serde_json::to_vec(&acks).expect("serializable").len();
-
-    let mut groups: Vec<Vec<LogLine>> = vec![Vec::new()];
-    let mut size = base_len + acks_len;
-    for line in log {
-        let mut line = line.clone();
-        let mut len = serde_json::to_vec(&line).expect("serializable").len() + 1;
-        let max_line = limit.saturating_sub(base_len + acks_len);
-        while len > max_line && !line.text.is_empty() {
-            // Over-long line: cut its text on a char boundary and mark it.
-            let target = line.text.len().saturating_sub((len - max_line).max(4));
-            let mut cut = target.min(line.text.len().saturating_sub(1));
-            while !line.text.is_char_boundary(cut) {
-                cut -= 1;
-            }
-            line.text.truncate(cut);
-            line.text.push('\u{2026}');
-            len = serde_json::to_vec(&line).expect("serializable").len() + 1;
-            if len > max_line {
-                line.text.pop();
-            }
-        }
-        let group = groups.last_mut().expect("at least one group");
-        if !group.is_empty() && size + len > limit {
-            groups.push(Vec::new());
-            size = base_len;
-        }
-        groups
-            .last_mut()
-            .expect("at least one group")
-            .push(line.clone());
-        size += len;
+/// Keeps a state message within `limit` plaintext bytes: drops the oldest
+/// inactive activity cards first, then the oldest remaining ones.
+pub fn fit_state(message: &mut StateMessage, limit: usize) {
+    // Slack for the `q` counter and `time` the worker fills in later.
+    const SLACK: usize = 40;
+    let len = |m: &StateMessage| serde_json::to_vec(m).expect("serializable").len() + SLACK;
+    while len(message) > limit && !message.activity.cards.is_empty() {
+        let cards = &message.activity.cards;
+        let oldest = |pick: &dyn Fn(&crate::activity::ActivityCard) -> bool| {
+            cards
+                .iter()
+                .enumerate()
+                .filter(|(_, card)| pick(card))
+                .min_by_key(|(_, card)| card.order)
+                .map(|(i, _)| i)
+        };
+        let drop = oldest(&|card| !card.active)
+            .or_else(|| oldest(&|_| true))
+            .expect("cards is not empty");
+        message.activity.cards.remove(drop);
     }
-
-    let first_acks = acks;
-    groups
-        .into_iter()
-        .enumerate()
-        .map(|(i, lines)| StateMessage {
-            q: head.q + i as u64,
-            log: lines,
-            acks: if i == 0 {
-                first_acks.clone()
-            } else {
-                Vec::new()
-            },
-            ..head.clone()
-        })
-        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::activity::{ActivityCard, ActivityMetric};
     use crate::remote::crypto::{Direction, Keys, Secret, MAX_BLOB_CHARS};
 
     fn b64(bytes: [u8; 16]) -> String {
@@ -554,10 +506,7 @@ mod tests {
     fn watch_needs_no_challenge() {
         let t0 = Instant::now();
         let mut g = ReplayGuard::new();
-        for command in [
-            RemoteCommand::Watch { log_after: -1 },
-            RemoteCommand::LastDaily,
-        ] {
+        for command in [RemoteCommand::Watch, RemoteCommand::LastDaily] {
             let inc = Incoming {
                 id: [9; 16],
                 dev: "0000".into(),
@@ -568,19 +517,30 @@ mod tests {
             assert!(g.accept(&inc, t0));
         }
         let w = parse_incoming(br#"{"t":"watch","dev":"0A0A"}"#).unwrap();
-        assert_eq!(w.command, RemoteCommand::Watch { log_after: -1 });
+        assert_eq!(w.command, RemoteCommand::Watch);
     }
 
-    #[test]
-    fn log_catch_up_is_split_under_blob_limit() {
-        let lines: Vec<LogLine> = (0..300)
-            .map(|n| LogLine {
-                n,
-                time: "12:03:04".into(),
-                text: format!("<script>{}", "x".repeat(191)),
-            })
-            .collect();
-        let base = StateMessage {
+    fn card(n: u64, active: bool) -> ActivityCard {
+        ActivityCard {
+            label: format!("<script>Mode {n}</script>{}", "x".repeat(150)),
+            active,
+            metrics: vec![
+                ActivityMetric {
+                    label: "ATTEMPTS".into(),
+                    value: n.to_string(),
+                },
+                ActivityMetric {
+                    label: "CLEARED".into(),
+                    value: "0".into(),
+                },
+            ],
+            note: None,
+            order: n,
+        }
+    }
+
+    fn state(cards: Vec<ActivityCard>) -> StateMessage {
+        StateMessage {
             t: "state".into(),
             s: "sess".into(),
             q: 41,
@@ -602,66 +562,67 @@ mod tests {
                 id: "daily".into(),
                 label: "Daily".into(),
             }],
-            log: Vec::new(),
+            activity: ActivityView {
+                header: "CURRENT GAME MODE".into(),
+                mode: "Mode 5".into(),
+                mode_is_label: true,
+                sub: None,
+                cards,
+            },
             acks: vec![Ack {
                 id: "a".into(),
                 ok: false,
                 msg: "Another action is running.".into(),
             }],
-        };
-        let parts = split_state(base, &lines, MAX_OUTGOING_PLAINTEXT);
-        assert!(parts.len() > 1);
-        let keys = Keys::derive(&Secret::generate());
-        let mut seen = Vec::new();
-        for (i, p) in parts.iter().enumerate() {
-            assert_eq!(p.q, 41 + i as u64);
-            let json = serde_json::to_vec(p).unwrap();
-            assert!(json.len() <= MAX_OUTGOING_PLAINTEXT);
-            let sealed = keys.seal(Direction::ToPhone, &json);
-            assert!(sealed.len() < MAX_BLOB_CHARS, "{}", sealed.len());
-            seen.extend(p.log.iter().map(|l| l.n));
         }
-        assert_eq!(seen, (0..300).collect::<Vec<u64>>());
-        assert_eq!(parts[0].acks.len(), 1);
-        assert!(parts[1..].iter().all(|p| p.acks.is_empty()));
     }
 
     #[test]
-    fn oversized_log_line_is_truncated() {
-        let line = LogLine {
-            n: 7,
-            time: "12:00:00".into(),
-            text: "\u{e4}".repeat(20_000),
-        };
-        let base = StateMessage {
-            t: "state".into(),
-            s: "s".into(),
-            q: 1,
-            time: 0,
-            ver: "0".into(),
-            proto: PROTO,
-            ch: "c".into(),
-            device: DeviceInfo {
-                connected: false,
-                name: String::new(),
-            },
-            busy: false,
-            action: None,
-            daily: None,
-            actions: Vec::new(),
-            log: Vec::new(),
-            acks: Vec::new(),
-        };
-        let parts = split_state(base, &[line], MAX_OUTGOING_PLAINTEXT);
-        let keys = Keys::derive(&Secret::generate());
-        let all: Vec<&LogLine> = parts.iter().flat_map(|p| p.log.iter()).collect();
-        assert_eq!(all.len(), 1);
-        assert_eq!(all[0].n, 7);
-        assert!(all[0].text.ends_with('\u{2026}') && all[0].text.len() < 20_000);
-        for p in &parts {
-            let json = serde_json::to_vec(p).unwrap();
-            assert!(json.len() <= MAX_OUTGOING_PLAINTEXT);
-            assert!(keys.seal(Direction::ToPhone, &json).len() < MAX_BLOB_CHARS);
-        }
+    fn small_state_is_left_alone() {
+        let mut message = state(vec![card(1, false), card(2, true)]);
+        let before = message.clone();
+        fit_state(&mut message, MAX_OUTGOING_PLAINTEXT);
+        assert_eq!(message, before);
+        let json = serde_json::to_string(&message).unwrap();
+        assert!(json.contains(r#""activity":{"header":"CURRENT GAME MODE""#));
+        assert!(!json.contains("order"), "the drop order stays on the PC");
+        assert!(!json.contains(r#""log""#));
+    }
+
+    #[test]
+    fn oversized_activity_drops_the_oldest_inactive_cards_first() {
+        // Card 5 is the running mode and also one of the oldest.
+        let cards: Vec<ActivityCard> = (1..=200).map(|n| card(n, n == 5)).collect();
+        let mut message = state(cards);
+        assert!(serde_json::to_vec(&message).unwrap().len() > MAX_OUTGOING_PLAINTEXT);
+        fit_state(&mut message, MAX_OUTGOING_PLAINTEXT);
+
+        let json = serde_json::to_vec(&message).unwrap();
+        assert!(json.len() <= MAX_OUTGOING_PLAINTEXT);
+        let sealed = Keys::derive(&Secret::generate()).seal(Direction::ToPhone, &json);
+        assert!(sealed.len() < MAX_BLOB_CHARS, "{}", sealed.len());
+
+        let kept: Vec<u64> = message.activity.cards.iter().map(|c| c.order).collect();
+        assert!(kept.contains(&5), "the active card stays");
+        let first_inactive = kept.iter().copied().find(|&n| n != 5).unwrap();
+        // Everything after the oldest kept inactive card is still there, in order.
+        let expected: Vec<u64> = std::iter::once(5).chain(first_inactive..=200).collect();
+        assert_eq!(kept, expected);
+        assert!(first_inactive > 6, "older inactive cards went first");
+        assert_eq!(message.acks.len(), 1);
+    }
+
+    #[test]
+    fn active_card_goes_last() {
+        let mut message = state(vec![card(1, true), card(2, false)]);
+        fit_state(&mut message, 10);
+        assert!(message.activity.cards.is_empty());
+        let mut message = state(vec![card(1, true), card(2, false)]);
+        let one_card = serde_json::to_vec(&state(vec![card(1, true)]))
+            .unwrap()
+            .len();
+        fit_state(&mut message, one_card + 40);
+        let kept: Vec<u64> = message.activity.cards.iter().map(|c| c.order).collect();
+        assert_eq!(kept, vec![1]);
     }
 }

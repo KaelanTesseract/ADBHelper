@@ -4,7 +4,6 @@
 import { b64urlEncode, deriveKeys, open, seal, TO_PC, TO_PHONE } from "./crypto.js";
 import { pickLang, translator } from "./i18n.js";
 
-export const MAX_LOG_LINES = 300;
 export const PAGE_PROTO = 1;
 
 const API = "api.php";
@@ -21,56 +20,58 @@ const ACTIVE_MAX_S = 10;
 const BACKOFF_START_S = 2;
 const BACKOFF_MAX_S = 60;
 const RETRY_AFTER_MAX_S = 300;
-const STICK_TO_BOTTOM_PX = 40;
 
-// ---------------------------------------------------------------- log view
+// ---------------------------------------------------------------- activity view
 
-const lastN = new WeakMap();
-
-/** Number of the newest rendered line, or -1. */
-export function lastLogNumber(container) {
-  return lastN.has(container) ? lastN.get(container) : -1;
-}
-
-/** Clears the log, e.g. when the PC started a new session (numbers restart). */
-export function resetLog(container) {
-  while (container.firstChild) container.removeChild(container.firstChild);
-  lastN.delete(container);
+function textNode(doc, tag, className, text) {
+  const node = doc.createElement(tag);
+  node.className = className;
+  node.textContent = text;
+  return node;
 }
 
 /**
- * Appends log lines as text. Lines whose `n` is not newer than the last shown
- * line are dropped (the PC may resend after a failed put); only the newest
- * MAX_LOG_LINES stay. Auto-scrolls when the view was already at the bottom.
+ * Shows the PC's Activity panel: a card with the current or last game mode,
+ * then one card per mode with "label value" rows, the running mode
+ * highlighted. All texts come display-ready from the PC and are set as text.
+ * Without a usable `activity` it shows `emptyText` (the PC's empty state).
  */
-export function renderLog(container, lines) {
-  if (!Array.isArray(lines)) return;
+export function renderActivity(container, activity, emptyText) {
   const doc = container.ownerDocument;
-  const stick =
-    container.scrollHeight - container.scrollTop - container.clientHeight < STICK_TO_BOTTOM_PX;
-  let newest = lastLogNumber(container);
-  let added = 0;
-  for (const line of lines) {
-    if (!line || typeof line !== "object") continue;
-    if (!Number.isSafeInteger(line.n) || line.n <= newest) continue;
-    if (typeof line.time !== "string" || typeof line.text !== "string") continue;
-    const row = doc.createElement("div");
-    row.className = "line";
-    const time = doc.createElement("span");
-    time.className = "time";
-    time.textContent = line.time;
-    const text = doc.createElement("span");
-    text.className = "text";
-    text.textContent = line.text;
-    row.appendChild(time);
-    row.appendChild(text);
-    container.appendChild(row);
-    newest = line.n;
-    added += 1;
+  while (container.firstChild) container.removeChild(container.firstChild);
+  const view = activity && typeof activity === "object" ? activity : null;
+
+  const head = doc.createElement("div");
+  head.className = "mode-card";
+  if (view && isStr(view.header) && isStr(view.mode)) {
+    head.appendChild(textNode(doc, "p", "mode-head", view.header));
+    head.appendChild(textNode(doc, "p", view.mode_is_label === true ? "mode-name current" : "mode-name", view.mode));
+    if (isStr(view.sub)) head.appendChild(textNode(doc, "p", "muted", view.sub));
+  } else {
+    head.appendChild(textNode(doc, "p", "mode-name", emptyText));
   }
-  if (added) lastN.set(container, newest);
-  while (container.childNodes.length > MAX_LOG_LINES) container.removeChild(container.firstChild);
-  if (added && stick) container.scrollTop = container.scrollHeight;
+  container.appendChild(head);
+
+  const cards = view && Array.isArray(view.cards) ? view.cards : [];
+  for (const card of cards) {
+    if (!card || typeof card !== "object" || !isStr(card.label)) continue;
+    const box = doc.createElement("div");
+    box.className = card.active === true ? "mode-card active" : "mode-card";
+    box.appendChild(textNode(doc, "p", card.active === true ? "mode-name current" : "mode-name", card.label));
+    const metrics = doc.createElement("div");
+    metrics.className = "metrics";
+    for (const metric of Array.isArray(card.metrics) ? card.metrics : []) {
+      if (!metric || !isStr(metric.label) || !isStr(metric.value)) continue;
+      const row = doc.createElement("div");
+      row.className = "metric";
+      row.appendChild(textNode(doc, "span", "metric-label", metric.label));
+      row.appendChild(textNode(doc, "span", "metric-value", metric.value));
+      metrics.appendChild(row);
+    }
+    box.appendChild(metrics);
+    if (isStr(card.note)) box.appendChild(textNode(doc, "p", "muted", card.note));
+    container.appendChild(box);
+  }
 }
 
 // ---------------------------------------------------------------- helpers
@@ -177,14 +178,15 @@ async function boot() {
   document.title = t("title");
   for (const id of [
     "setup", "remote", "conn", "proto", "emulator", "running", "daily-step", "actions", "stop",
-    "cmd-status", "log", "refresh-daily", "daily-result", "dev", "forget", "title",
+    "cmd-status", "activity", "refresh-daily", "daily-result", "dev", "forget", "title",
   ]) {
     ui[id.replace(/-(\w)/g, (_, c) => c.toUpperCase())] = el(id);
   }
   setText(ui.title, t("title"));
   setText(el("h-emulator"), t("emulator"));
   setText(el("h-actions"), t("actions"));
-  setText(el("h-log"), t("log"));
+  setText(el("h-activity"), t("activity"));
+  renderActivity(ui.activity, null, t("activityEmpty"));
   setText(el("h-daily"), t("lastDaily"));
   setText(ui.stop, t("stop"));
   setText(ui.refreshDaily, t("refresh"));
@@ -323,13 +325,12 @@ function handleMessage(msg, fresh) {
   if (msg.t !== "state" && msg.t !== "last_daily") return;
   if (!isStr(msg.s) || !Number.isSafeInteger(msg.q)) return;
   if (msg.s !== S.session) {
-    // New ADBHelper start: counters and log numbers begin again.
+    // New ADBHelper start: counters begin again.
     S.session = msg.s;
     S.lastQ = -1;
     S.challenge = null;
     S.lastBusy = null;
     S.dailyAsked = false;
-    resetLog(ui.log);
   }
   if (msg.q <= S.lastQ) return;
   S.lastQ = msg.q;
@@ -356,7 +357,7 @@ function handleMessage(msg, fresh) {
     S.challengeAt = now();
   }
   renderState(msg);
-  renderLog(ui.log, msg.log);
+  renderActivity(ui.activity, msg.activity, t("activityEmpty"));
   handleAcks(msg.acks);
   const busy = msg.busy === true;
   if (fresh && (!S.dailyAsked || (S.lastBusy === true && !busy))) {
@@ -516,7 +517,7 @@ function sendPlain(fields) {
 
 function sendWatch() {
   if (document.visibilityState !== "visible") return;
-  sendPlain({ t: "watch", log_after: lastLogNumber(ui.log) });
+  sendPlain({ t: "watch" });
 }
 
 async function sendCommand(type, extra) {
