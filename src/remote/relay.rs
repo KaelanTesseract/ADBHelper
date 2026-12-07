@@ -90,6 +90,8 @@ impl HttpRelay {
     pub fn new(base_url: &str) -> Self {
         let agent = ureq::Agent::config_builder()
             .https_only(!allows_plain_http(base_url))
+            // The relay never redirects; never follow one (also not to plain HTTP).
+            .max_redirects(0)
             .timeout_global(Some(TIMEOUT))
             // 429/503 must be read with their `Retry-After` header.
             .http_status_as_error(false)
@@ -138,19 +140,32 @@ impl Relay for HttpRelay {
     }
 }
 
-/// A neutral identification without personal data.
 /// Debug builds may talk plain HTTP to a relay on this machine (local
 /// end-to-end test via `ADBHELPER_RELAY_URL`); release builds never do.
+/// The authority must be exactly `localhost`, `127.0.0.1` or `[::1]` with an
+/// optional numeric port; userinfo (`@`) is refused.
 fn allows_plain_http(url: &str) -> bool {
-    cfg!(debug_assertions)
-        && ["http://localhost", "http://127.0.0.1", "http://[::1]"]
-            .iter()
-            .any(|host| {
-                url.strip_prefix(host)
-                    .is_some_and(|rest| rest.is_empty() || rest.starts_with([':', '/']))
-            })
+    if !cfg!(debug_assertions) {
+        return false;
+    }
+    let Some(rest) = url.strip_prefix("http://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.contains('@') {
+        return false;
+    }
+    ["localhost", "127.0.0.1", "[::1]"].iter().any(|host| {
+        authority.strip_prefix(host).is_some_and(|port| {
+            port.is_empty()
+                || port
+                    .strip_prefix(':')
+                    .is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
+        })
+    })
 }
 
+/// A neutral identification without personal data.
 fn user_agent() -> String {
     format!("ADBHelper/{VERSION}")
 }
@@ -262,18 +277,34 @@ mod tests {
 
     #[test]
     fn plain_http_only_for_loopback_in_debug_builds() {
-        assert!(!allows_plain_http(RELAY_URL));
-        assert!(!allows_plain_http(
-            "http://dennis-guse.de/adbhelper/remote/api.php"
-        ));
-        assert!(!allows_plain_http("http://localhost.example.com/api.php"));
-        assert!(!allows_plain_http("http://127.0.0.10:8099/api.php"));
-        let local = allows_plain_http("http://localhost:8099/api.php");
-        assert_eq!(local, cfg!(debug_assertions));
-        assert_eq!(
-            allows_plain_http("http://127.0.0.1/api.php"),
-            cfg!(debug_assertions)
-        );
+        for url in [
+            RELAY_URL,
+            "http://dennis-guse.de/adbhelper/remote/api.php",
+            "http://localhost.example.com/api.php",
+            "http://127.0.0.10:8099/api.php",
+            "https://localhost:8099/api.php",
+            // userinfo: the real host is evil.com
+            "http://localhost:80@evil.com/",
+            "http://127.0.0.1:8099@evil.com/",
+            "http://localhost@evil.com",
+            "http://[::1]@evil.com/",
+            "http://localhost:abc",
+            "http://localhost:",
+            "http://localhost:80:81/",
+        ] {
+            assert!(!allows_plain_http(url), "{url}");
+        }
+        for url in [
+            "http://localhost:8099/api.php",
+            "http://localhost",
+            "http://127.0.0.1/api.php",
+            "http://[::1]:8099/api.php",
+            "http://localhost?x=1",
+            // the fragment is not part of the authority: the host is localhost
+            "http://localhost#@evil.com",
+        ] {
+            assert_eq!(allows_plain_http(url), cfg!(debug_assertions), "{url}");
+        }
     }
 
     #[test]
