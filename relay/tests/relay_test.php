@@ -5,6 +5,7 @@
 declare(strict_types=1);
 
 require __DIR__ . '/../public/api.php';
+require __DIR__ . '/../public/admin.php';
 
 $db = new PDO(
     getenv('RELAY_TEST_DSN') ?: 'mysql:host=localhost;dbname=relay_test;charset=utf8mb4',
@@ -44,6 +45,50 @@ function reset_db(): void
     global $db;
     $db->exec('TRUNCATE relay_message');
     $db->exec('TRUNCATE relay_rate');
+    foreach (['relay_seen', 'relay_salt', 'relay_stat_hour', 'relay_admin_fail'] as $t) {
+        $db->exec("TRUNCATE $t");
+    }
+}
+function get_as(string $box, mixed $role, int $now): array
+{
+    return post(['op' => 'get', 'box' => $box, 'after' => 0, 'r' => $role], $now);
+}
+function box_n(int $i): string
+{
+    return str_pad((string) $i, 43, 'x', STR_PAD_LEFT);
+}
+function temp_dir(): string
+{
+    $d = sys_get_temp_dir() . '/relay_admin_' . bin2hex(random_bytes(4));
+    mkdir($d);
+    return $d;
+}
+function remove_dir(string $d): void
+{
+    foreach (glob("$d/*") ?: [] as $f) {
+        unlink($f);
+    }
+    rmdir($d);
+}
+const ADMIN_PW = 'correct horse battery staple';
+function admin(array &$sess, array $post = [], ?string $dir = null, int $now = 1_800_000_030): array
+{
+    global $db;
+    static $hash = null;
+    $hash ??= password_hash(ADMIN_PW, PASSWORD_DEFAULT);
+    return admin_handle(
+        $post === [] ? ['method' => 'GET'] : ['method' => 'POST', 'post' => $post],
+        $sess,
+        fn () => $db,
+        $now,
+        $dir ?? sys_get_temp_dir(),
+        ['hash' => $hash, 'relay_enabled' => true],
+    );
+}
+function admin_login(array &$sess, string $pw = ADMIN_PW, int $now = 1_800_000_030): array
+{
+    admin($sess, [], null, $now);
+    return admin($sess, ['action' => 'login', 'csrf' => $sess['csrf'], 'password' => $pw], null, $now);
 }
 function j(array $r): array
 {
@@ -201,13 +246,212 @@ $tests['stores_only_hashed_box'] = function () use ($NOW, &$db) {
     get(BOX, 0, $NOW);
     $hash = hash('sha256', BOX, true);
     $dump = '';
-    foreach (['relay_message', 'relay_rate'] as $t) {
+    foreach (['relay_message', 'relay_rate', 'relay_seen', 'relay_stat_hour'] as $t) {
         foreach ($db->query("SELECT * FROM $t")->fetchAll(PDO::FETCH_NUM) as $row) {
             $dump .= implode("\x00", array_map('strval', $row)) . "\x00";
         }
     }
     assert_true(strpos($dump, BOX) === false, 'raw box not stored');
     assert_true(strpos($dump, $hash) !== false, 'hash stored');
+};
+$tests['stats_key_is_not_the_message_hash'] = function () use ($NOW, &$db) {
+    put(BOX, blob(), $NOW);
+    get_as(BOX, 'pc', $NOW);
+    $dev = (string) $db->query('SELECT dev FROM relay_seen')->fetchColumn();
+    assert_eq(32, strlen($dev));
+    $msgBox = (string) $db->query('SELECT box FROM relay_message')->fetchColumn();
+    assert_true($dev !== $msgBox && $dev !== hash('sha256', BOX, true), 'different key');
+    assert_true(strpos($dev, BOX) === false, 'raw box not stored');
+    // Salt of the next day gives another key for the same mailbox.
+    get_as(BOX, 'pc', $NOW + 86400);
+    $next = $db->query('SELECT dev FROM relay_seen')->fetchAll(PDO::FETCH_COLUMN);
+    assert_eq(1, count($next), 'old row deleted');
+    assert_true($next[0] !== $dev, 'new key on a new day');
+};
+$tests['never_reads_remote_addr_admin'] = function () {
+    foreach (['admin.php', 'index.php'] as $f) {
+        assert_true(strpos((string) file_get_contents(__DIR__ . "/../public/$f"), 'REMOTE_ADDR') === false, $f);
+    }
+};
+$tests['role_counts_are_distinct_per_role'] = function () use ($NOW, &$db) {
+    get_as(box_n(1), 'pc', $NOW);
+    get_as(box_n(1), 'pc', $NOW + 5);        // same PC again
+    get_as(box_n(2), 'pc', $NOW);
+    get_as(box_n(3), 'phone', $NOW);
+    get_as(box_n(3), 'phone', $NOW + 1);     // second phone of the same PC (same mailbox)
+    get_as(box_n(4), 'phone', $NOW);
+    assert_eq(['pcs' => 2, 'phones' => 2], relay_stats_online($db, intdiv($NOW, 60) - 1));
+};
+$tests['unknown_or_missing_role_is_ignored'] = function () use ($NOW, &$db) {
+    assert_eq(200, get(BOX, 0, $NOW)['status']);
+    foreach (['tablet', '', 1, null, ['pc'], 'PC'] as $role) {
+        assert_eq(200, get_as(BOX, $role, $NOW)['status'], json_encode($role));
+    }
+    assert_eq(200, post(['op' => 'put', 'box' => BOX, 'msg' => blob(), 'r' => 'pc'], $NOW)['status']);
+    assert_eq(0, (int) $db->query('SELECT COUNT(*) FROM relay_seen')->fetchColumn(), 'nothing counted');
+};
+$tests['online_window_is_two_minutes'] = function () use ($NOW, &$db) {
+    $m = intdiv($NOW, 60);
+    get_as(box_n(1), 'pc', ($m - 2) * 60 + 10);  // two minutes ago: out
+    get_as(box_n(2), 'pc', ($m - 1) * 60 + 10);  // previous minute: in
+    get_as(box_n(3), 'pc', $m * 60 + 5);         // this minute: in
+    assert_eq(['pcs' => 2, 'phones' => 0], relay_stats_online($db, $m - (STATS_WINDOW_MINUTES - 1)));
+    // The admin page shows the same numbers.
+    $sess = [];
+    admin_login($sess, ADMIN_PW, $NOW);
+    $page = admin($sess, [], null, $NOW)['body'];
+    assert_true(str_contains($page, 'PCs online (last 2 minutes): <strong>2</strong>'), 'page shows 2 PCs');
+};
+$tests['rollup_keeps_hourly_peaks'] = function () use ($NOW, &$db) {
+    $h = intdiv($NOW, 3600) * 3600;               // start of an hour
+    // Minute 0 of the hour: three PCs and one phone are online, 5 requests in total.
+    foreach ([1, 2, 3] as $i) {
+        get_as(box_n($i), 'pc', $h + 10);
+    }
+    get_as(box_n(9), 'phone', $h + 11);
+    put(box_n(1), blob(), $h + 12);              // a put never rolls up
+    assert_eq(0, (int) $db->query('SELECT COUNT(*) FROM relay_stat_hour')->fetchColumn(), 'empty minutes leave no row');
+    // First get of minute 1 rolls minute 0 up.
+    get_as(box_n(1), 'pc', $h + 60);
+    assert_eq([[intdiv($h, 3600), 3, 1, 5]], $db->query('SELECT hour, pcs, phones, rpm FROM relay_stat_hour')->fetchAll(PDO::FETCH_NUM));
+    // Later in the hour only one PC is left: the peak stays.
+    get_as(box_n(1), 'pc', $h + 600);
+    get_as(box_n(1), 'pc', $h + 660);
+    assert_eq([3, 1, 5], array_map('intval', $db->query('SELECT pcs, phones, rpm FROM relay_stat_hour')->fetch(PDO::FETCH_NUM)));
+    // Rows of clients not seen for more than the window are gone.
+    assert_eq(1, (int) $db->query('SELECT COUNT(*) FROM relay_seen')->fetchColumn(), 'old client rows deleted');
+    // The next hour gets its own row.
+    get_as(box_n(1), 'pc', $h + 3600 + 5);
+    get_as(box_n(1), 'pc', $h + 3600 + 65);
+    assert_eq(2, (int) $db->query('SELECT COUNT(*) FROM relay_stat_hour')->fetchColumn());
+};
+$tests['rollup_prunes_after_14_days_and_old_salts'] = function () use ($NOW, &$db) {
+    $hour = intdiv($NOW, 3600);
+    $ins = $db->prepare('INSERT INTO relay_stat_hour (hour, pcs, phones, rpm) VALUES (?, 1, 1, 1)');
+    foreach ([$hour - STATS_KEEP_HOURS - 5, $hour - STATS_KEEP_HOURS, $hour - STATS_KEEP_HOURS + 1, $hour - 1] as $h) {
+        $ins->execute([$h]);
+    }
+    $db->prepare('INSERT INTO relay_salt (day, salt) VALUES (?, ?)')->execute([intdiv($NOW, 86400) - 1, random_bytes(32)]);
+    get_as(BOX, 'pc', intdiv($NOW, 60) * 60);    // first request of the minute
+    $left = array_map('intval', $db->query('SELECT hour FROM relay_stat_hour ORDER BY hour')->fetchAll(PDO::FETCH_COLUMN));
+    assert_eq([$hour - STATS_KEEP_HOURS + 1, $hour - 1], $left);
+    assert_eq([intdiv($NOW, 86400)], array_map('intval', $db->query('SELECT day FROM relay_salt')->fetchAll(PDO::FETCH_COLUMN)));
+    // The admin table lists them newest first.
+    $sess = [];
+    admin_login($sess, ADMIN_PW, $NOW);
+    $page = admin($sess, [], null, $NOW)['body'];
+    assert_eq(2, substr_count($page, '<tr><td>'));
+};
+$tests['stats_failure_does_not_break_the_relay'] = function () use ($NOW, &$db) {
+    $db->exec('RENAME TABLE relay_seen TO relay_seen_gone');
+    try {
+        assert_eq(200, get_as(BOX, 'pc', $NOW)['status']);
+    } finally {
+        $db->exec('RENAME TABLE relay_seen_gone TO relay_seen');
+    }
+};
+$tests['admin_login_ok_and_wrong'] = function () {
+    $sess = [];
+    $r = admin($sess);
+    assert_eq(200, $r['status']);
+    assert_true(str_contains($r['body'], 'name="password"'), 'login form');
+    assert_true(str_contains($r['headers']['Content-Security-Policy'], "default-src 'none'"), 'csp');
+    assert_eq('noindex, nofollow', $r['headers']['X-Robots-Tag']);
+    $r = admin_login($sess, 'wrong');
+    assert_eq(403, $r['status']);
+    assert_true(empty($sess['auth']), 'not logged in');
+    $csrf = $sess['csrf'];
+    $r = admin_login($sess);
+    assert_eq(303, $r['status']);
+    assert_eq('regenerate', $r['session']);
+    assert_true($sess['auth'] === true, 'logged in');
+    assert_true($sess['csrf'] !== $csrf, 'new csrf token after login');
+    $r = admin($sess);
+    assert_true(str_contains($r['body'], 'Switch relay off'), 'dashboard');
+    $r = admin($sess, ['action' => 'logout', 'csrf' => $sess['csrf']]);
+    assert_eq('destroy', $r['session']);
+    assert_true(str_contains(admin($sess)['body'], 'name="password"'), 'logged out');
+};
+$tests['admin_session_expires_when_idle'] = function () use ($NOW) {
+    $sess = [];
+    admin_login($sess, ADMIN_PW, $NOW);
+    assert_true(str_contains(admin($sess, [], null, $NOW + 600)['body'], 'Switch relay'), 'still in');
+    assert_true(str_contains(admin($sess, [], null, $NOW + 600 + ADMIN_IDLE_SECONDS + 1)['body'], 'name="password"'), 'expired');
+};
+$tests['admin_lockout_after_8_failures'] = function () use ($NOW) {
+    $sess = [];
+    for ($i = 0; $i < ADMIN_MAX_FAILS; $i++) {
+        assert_eq(403, admin_login($sess, 'wrong', $NOW + $i)['status'], "try $i");
+    }
+    // Locked for everyone (a fresh session too), even with the right password.
+    $other = [];
+    $r = admin_login($other, ADMIN_PW, $NOW + 10);
+    assert_eq(429, $r['status']);
+    assert_true(empty($other['auth']), 'locked out');
+    // 15 minutes after the first failure one slot frees up.
+    assert_eq(303, admin_login($other, ADMIN_PW, $NOW + ADMIN_FAIL_WINDOW)['status']);
+};
+$tests['admin_rejects_bad_csrf'] = function () {
+    $sess = [];
+    admin($sess);
+    $r = admin($sess, ['action' => 'login', 'csrf' => 'nope', 'password' => ADMIN_PW]);
+    assert_eq(403, $r['status']);
+    assert_true(empty($sess['auth']), 'no login without token');
+    $dir = temp_dir();
+    try {
+        admin_login($sess);
+        foreach ([[], ['csrf' => ''], ['csrf' => ['x']], ['csrf' => strrev($sess['csrf'])]] as $bad) {
+            $r = admin($sess, $bad + ['action' => 'off'], $dir);
+            assert_eq(403, $r['status']);
+        }
+        assert_true(!is_file(relay_flag_path($dir)), 'switch untouched');
+    } finally {
+        remove_dir($dir);
+    }
+};
+$tests['admin_switch_writes_flag_and_api_answers_503_without_db'] = function () use ($NOW) {
+    $dir = temp_dir();
+    try {
+        $sess = [];
+        admin_login($sess);
+        assert_eq(303, admin($sess, ['action' => 'off', 'csrf' => $sess['csrf']], $dir)['status']);
+        assert_true(is_file(relay_flag_path($dir)), 'flag written');
+        assert_eq(0, filesize(relay_flag_path($dir)), 'flag is empty');
+        assert_true(str_contains(admin($sess, [], $dir)['body'], 'Switch relay on'), 'page shows off');
+        // Real entry point: a copy of api.php in that folder, run as a script, without any config.
+        copy(__DIR__ . '/../public/api.php', "$dir/api.php");
+        $run = fn () => shell_exec(escapeshellarg(PHP_BINARY) . ' -r ' . escapeshellarg(
+            '$_SERVER["SCRIPT_FILENAME"] = $argv[1]; $_SERVER["REQUEST_METHOD"] = "POST"; require $argv[1];'
+        ) . ' ' . escapeshellarg("$dir/api.php"));
+        assert_eq('{"error":"disabled"}', $run(), 'flag answers before config and DB');
+        $gate = relay_gate($dir);
+        assert_eq(503, $gate['status']);
+        assert_eq('300', $gate['headers']['Retry-After']);
+        assert_eq(303, admin($sess, ['action' => 'on', 'csrf' => $sess['csrf']], $dir)['status']);
+        assert_true(!is_file(relay_flag_path($dir)), 'flag removed');
+        assert_eq(null, relay_gate($dir));
+        assert_eq('{"error":"error"}', $run(), 'without flag it goes on to the (missing) config');
+        unlink("$dir/api.php");
+    } finally {
+        remove_dir($dir);
+    }
+};
+$tests['admin_switch_reports_unwritable_folder'] = function () {
+    $sess = [];
+    admin_login($sess);
+    $missing = sys_get_temp_dir() . '/relay_admin_missing_' . bin2hex(random_bytes(4));
+    assert_eq(303, admin($sess, ['action' => 'off', 'csrf' => $sess['csrf']], $missing)['status']);
+    $page = admin($sess, [], $missing)['body'];
+    assert_true(str_contains($page, 'Could not create the file relay-off.flag'), 'clear error');
+    assert_true(str_contains($page, 'RELAY_ENABLED'), 'names the fallback');
+};
+$tests['admin_without_hash_stays_locked'] = function () {
+    global $db;
+    $sess = [];
+    $r = admin_handle(['method' => 'POST', 'post' => ['action' => 'login', 'password' => '']], $sess, fn () => $db,
+        1_800_000_030, sys_get_temp_dir(), ['hash' => null, 'relay_enabled' => true]);
+    assert_eq(503, $r['status']);
+    assert_true(empty($sess['auth']), 'not logged in');
 };
 $tests['never_reads_remote_addr'] = function () {
     assert_true(strpos((string) file_get_contents(__DIR__ . '/../public/api.php'), 'REMOTE_ADDR') === false);

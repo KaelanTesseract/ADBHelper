@@ -257,7 +257,9 @@ One endpoint, `POST api.php`, `Content-Type: application/json`, body ≤ 20 KiB.
 | Request | Response |
 |---|---|
 | `{"op":"put","box":"<43 chars>","msg":"<blob>"}` | `200 {"id":123}` |
-| `{"op":"get","box":"<43 chars>","after":120}` | `200 {"msgs":[{"id":121,"msg":"..."}],"last":123}` (max 50, ascending) |
+| `{"op":"get","box":"<43 chars>","after":120,"r":"pc"}` | `200 {"msgs":[{"id":121,"msg":"..."}],"last":123}` (max 50, ascending) |
+
+`r` is optional and only feeds the usage counts (§10.7): ADBHelper sends `"pc"`, the phone page `"phone"`. A missing or unknown value is ignored; the request works the same.
 
 - Errors: `400` (bad JSON, box not `^[A-Za-z0-9_-]{43}$`, msg not base64url or too large), `405`, `413`, `429` with `Retry-After`, `503` when the global cap is reached. Error bodies are fixed short strings; PHP errors never reach the client (`display_errors=0`).
 - No CORS headers (the page is same-origin; other sites' pages cannot read responses). `Cache-Control: no-store`.
@@ -310,6 +312,18 @@ The constants sit at the top of `api.php`. Without IPs, a flood of random mailbo
 
 Per user with remote control on: PC idle ~0.07 req/s (polls `to-pc` every 15 s while nobody watches, see §13, every 1 s for 60 s after a `watch`), plus about 2 req/s while a phone is watching (PC get+put, phone get). **[call]** The 15 s idle poll means a phone's first `watch` can take up to 15 s to "wake" the PC; afterwards everything runs at ~1 s.
 
+### 10.7 Admin page and usage counts (added 2026-12-07)
+
+`admin.php` next to `api.php`: an on/off switch and usage numbers for Dennis. `noindex`, same strict CSP as the phone page, no JavaScript (POST forms).
+
+- **Login:** password only; the config holds `ADMIN_PASS_HASH` (`password_hash`), made locally by `relay/tools/make_admin_password.php`, which writes the password only to the git-ignored `relay/tools/admin-password.txt` and prints the hash line. After 8 failed logins within 15 minutes the login is locked for everyone for the rest of that window, even with the right password. The count is global (table `relay_admin_fail`, timestamps only), because the page, like `api.php`, never reads or stores IP addresses. Without the database the login fails closed. Session cookie `adbh_admin`: path of the folder, `HttpOnly`, `Secure`, `SameSite=Strict`, new ID after login, 30 minutes idle timeout; a CSRF token on every POST (login included); logout button.
+- **Switch:** "off" writes the empty file `relay-off.flag` next to `api.php`, "on" deletes it. `api.php` checks it with one `is_file` on that fixed path before the config lookup and before any database connection, and answers `503 {"error":"disabled"}` with `Retry-After: 300` (same as `RELAY_ENABLED=false`). nginx may serve the file; it is empty. `RELAY_ENABLED` in the config stays as a second, hard switch that the page shows but cannot change. If PHP cannot write the folder, the page says so and points to `RELAY_ENABLED`.
+- **Usage counts, numbers only:**
+  - Table `relay_seen (dev, role, minute)`: one row per polling client and role, `minute` = last seen. `dev` is HMAC-SHA256 of the **raw mailbox ID** with a random 32-byte salt of the current UTC day (`relay_salt`). It cannot be joined to `relay_message`/`relay_rate`: those hold SHA-256 of the ID, from which `dev` cannot be computed, and the salt changes daily. **[call]** Salt kept in the database (random, deleted when its day is over) rather than derived from a config secret: once deleted, nobody, not even with the config, can recompute old keys. Rows are deleted by the first `get` that comes 3-4 minutes after a client was last seen, salts by the first `get` of the next day.
+  - "Now": distinct PCs and phones seen in the current or previous minute, and the requests of the last full minute (the global `relay_rate` row). Phones of one PC share a mailbox, so they count once.
+  - Table `relay_stat_hour (hour, pcs, phones, rpm)`: per hour the peaks of those three numbers, counts only; rows older than 14 days are deleted.
+  - Cost per counted `get`: one salt read and one upsert. The first `get` of each minute folds the finished minute into its hour (peaks via `GREATEST`, so a repeat is harmless) and deletes expired rows; no cron job. Errors in the counting are swallowed: the relay keeps working even before the new tables exist.
+
 ## 11. Privacy text (section for the privacy policy on dennis-guse.de)
 
 Draft in German, as the site's privacy policy is German; the sentence in brackets is defined in §13.
@@ -320,7 +334,7 @@ Draft in German, as the site's privacy policy is German; the sentence in bracket
 >
 > Die Nachrichten sind Ende-zu-Ende verschlüsselt. Der Schlüssel wird ausschließlich auf Ihrem PC erzeugt und gelangt über den QR-Code direkt auf Ihr Smartphone; er wird nie an diesen Server übertragen. Wir können den Inhalt der Nachrichten deshalb nicht lesen.
 >
-> Das Relay speichert ausschließlich die verschlüsselten Nachrichten, eine aus dem Schlüssel abgeleitete und zusätzlich gehashte Postfachkennung sowie den Zeitpunkt des Eingangs. Jede Nachricht wird nach spätestens 5 Minuten nicht mehr ausgeliefert und bei der nächsten Anfrage an das Relay endgültig gelöscht. Das Relay speichert keine IP-Adressen, setzt keine Cookies und kennt keine Benutzerkonten. [Hoster-Satz aus §13, entfällt, wenn die Protokollierung abgeschaltet ist.]
+> Das Relay speichert ausschließlich die verschlüsselten Nachrichten, eine aus dem Schlüssel abgeleitete und zusätzlich gehashte Postfachkennung sowie den Zeitpunkt des Eingangs. Jede Nachricht wird nach spätestens 5 Minuten nicht mehr ausgeliefert und bei der nächsten Anfrage an das Relay endgültig gelöscht. Das Relay speichert keine IP-Adressen, setzt keine Cookies und kennt keine Benutzerkonten. Außerdem zählt das Relay, wie viele Geräte es nutzen; dafür wird eine weitere, täglich neu gesalzene Kennung nur wenige Minuten gespeichert, aufbewahrt werden nur stündliche Zahlen ohne personenbezogene Daten für 14 Tage. [Hoster-Satz aus §13, entfällt, wenn die Protokollierung abgeschaltet ist.]
 >
 > Die Webseite der Fernsteuerung speichert den Schlüssel im lokalen Speicher Ihres Browsers (localStorage), damit Sie die Verbindung nicht bei jedem Aufruf neu herstellen müssen. Diese Speicherung ist für die von Ihnen ausdrücklich gewünschte Funktion unbedingt erforderlich (§ 25 Abs. 2 Nr. 2 TDDDG). Mit „Diesen PC vergessen" auf der Seite löschen Sie ihn.
 >
@@ -342,6 +356,7 @@ The English README/wiki gets a short matching explanation (no legal text).
 | **Forged / modified messages** | – | AES-GCM tag with direction-specific key and AAD; unknown versions/types dropped | None. |
 | **Brute force on mailbox ID** | Would allow writing junk into a mailbox (not reading content, not forging commands) | 256-bit IDs derived from `S` → infeasible; per-mailbox rate limit | None. |
 | **Flooding the relay** | Service unavailable for a while | Size limits, TTL, per-mailbox and global caps | Availability only, accepted (see §10.5). |
+| **Admin page attacked** (password guessing, CSRF, stolen session) | Switch the relay off or on; see usage numbers (no message data, no keys) | Strong random password, only its hash on the server; global lockout after 8 failures in 15 min; `SameSite=Strict` + CSRF token; `HttpOnly`/`Secure` cookie; 30 min idle timeout | A guesser can keep the login locked for everyone (Dennis then uses `RELAY_ENABLED` or empties `relay_admin_fail` in phpMyAdmin). Availability only. |
 | **XSS on the page** | Would steal `S` from the page | Strict CSP without `unsafe-inline`; no `innerHTML`; no third-party code; all PC text via `textContent` | Low. |
 | **Attack on the PC through the relay** | – | Outbound HTTPS only, no listener; fixed relay URL; response size cap; parse only after AEAD verification; typed enum; no phone string reaches a path, shell, ADB or settings | None known. |
 | **Network observer / TLS** | Metadata (that a PC talks to dennis-guse.de) | HTTPS only (rustls, webpki roots), content E2E anyway | Metadata visible to the ISP, like any website. |

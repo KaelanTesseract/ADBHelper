@@ -66,7 +66,7 @@ class Phone {
   }
 
   async poll() {
-    const reply = await api({ op: "get", box: this.keys.boxToPhone, after: this.after });
+    const reply = await api({ op: "get", box: this.keys.boxToPhone, after: this.after, r: "phone" });
     const full = reply.msgs.length >= 50;
     const newest = reply.msgs.reduce((max, m) => Math.max(max, m.id), 0);
     this.after = Math.max(this.after, full ? newest : Math.max(newest, reply.last));

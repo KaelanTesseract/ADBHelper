@@ -45,7 +45,7 @@ header('Content-Type: text/html; charset=utf-8');
     </div>
     <div class="card">
       <h2 id="h-activity"></h2>
-      <div id="activity" class="activity" aria-live="polite"></div>
+      <div id="activity" class="activity"></div>
     </div>
     <div class="card">
       <div class="row">

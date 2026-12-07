@@ -127,6 +127,11 @@ function storedRecord() {
   return best;
 }
 
+/** Body of a poll. `r: "phone"` only feeds the relay's usage counts (numbers only). */
+export function getRequest(box, after) {
+  return { op: "get", box, after, r: "phone" };
+}
+
 class HttpError extends Error {
   constructor(status, retryAfter) {
     super(`HTTP ${status}`);
@@ -282,7 +287,7 @@ async function pollOnce() {
   S.inflight = true;
   let next = S.activeS * 1000;
   try {
-    const reply = await api({ op: "get", box: S.keys.boxToPhone, after: S.after });
+    const reply = await api(getRequest(S.keys.boxToPhone, S.after));
     S.backoffS = 0;
     S.relayText = "";
     await handleReply(reply);

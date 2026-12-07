@@ -130,14 +130,19 @@ impl HttpRelay {
 
 impl Relay for HttpRelay {
     fn get(&mut self, box_id: &str, after: u64) -> Result<GetReply, RelayError> {
-        let body = serde_json::json!({ "op": "get", "box": box_id, "after": after });
-        parse_get_reply(&self.post(&body)?)
+        parse_get_reply(&self.post(&get_body(box_id, after))?)
     }
 
     fn put(&mut self, box_id: &str, blob: &str) -> Result<(), RelayError> {
         let body = serde_json::json!({ "op": "put", "box": box_id, "msg": blob });
         self.post(&body).map(|_| ())
     }
+}
+
+/// Body of a `get`. `"r":"pc"` tells the relay's usage counts that a PC polls
+/// (numbers only; the relay ignores unknown roles).
+fn get_body(box_id: &str, after: u64) -> serde_json::Value {
+    serde_json::json!({ "op": "get", "box": box_id, "after": after, "r": "pc" })
 }
 
 /// Debug builds may talk plain HTTP to a relay on this machine (local
@@ -224,6 +229,14 @@ fn parse_get_reply(text: &str) -> Result<GetReply, RelayError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn get_body_says_pc() {
+        assert_eq!(
+            get_body("abc", 7),
+            serde_json::json!({ "op": "get", "box": "abc", "after": 7, "r": "pc" })
+        );
+    }
 
     #[test]
     fn parses_get_reply_with_poll_hint() {
