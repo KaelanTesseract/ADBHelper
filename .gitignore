@@ -6,3 +6,7 @@
 *.log
 *.pdb
 /assets/adbhelper-logo.png
+
+# remote relay: real credentials live on the server only
+relay/config.php
+relay/public/config.php
