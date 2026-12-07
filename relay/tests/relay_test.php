@@ -82,8 +82,21 @@ function admin(array &$sess, array $post = [], ?string $dir = null, int $now = 1
         fn () => $db,
         $now,
         $dir ?? sys_get_temp_dir(),
-        ['hash' => $hash, 'relay_enabled' => true],
+        ['hash' => $hash, 'relay_enabled' => true, 'lock_wait' => 0],
     );
+}
+function count_rows(string $table): int
+{
+    global $db;
+    return (int) $db->query("SELECT COUNT(*) FROM $table")->fetchColumn();
+}
+function seed_stale_stats(int $now): void
+{
+    global $db;
+    $db->prepare('INSERT INTO relay_seen (dev, role, minute) VALUES (?, 1, ?)')->execute([random_bytes(32), intdiv($now, 60) - 60]);
+    $db->prepare('INSERT INTO relay_salt (day, salt) VALUES (?, ?)')->execute([intdiv($now, 86400) - 1, random_bytes(32)]);
+    $db->prepare('INSERT INTO relay_stat_hour (hour, pcs, phones, rpm) VALUES (?, 1, 1, 1)')
+        ->execute([intdiv($now, 3600) - STATS_KEEP_HOURS - 1]);
 }
 function admin_login(array &$sess, string $pw = ADMIN_PW, int $now = 1_800_000_030): array
 {
@@ -444,6 +457,77 @@ $tests['admin_switch_reports_unwritable_folder'] = function () {
     $page = admin($sess, [], $missing)['body'];
     assert_true(str_contains($page, 'Could not create the file relay-off.flag'), 'clear error');
     assert_true(str_contains($page, 'RELAY_ENABLED'), 'names the fallback');
+};
+$tests['admin_switch_off_forgets_clients_and_salts'] = function () use ($NOW) {
+    get_as(box_n(1), 'pc', $NOW);
+    get_as(box_n(2), 'phone', $NOW);
+    global $db;
+    $db->exec('INSERT INTO relay_stat_hour (hour, pcs, phones, rpm) VALUES (' . (intdiv($NOW, 3600) - 1) . ', 1, 1, 1)');
+    assert_eq(2, count_rows('relay_seen'));
+    assert_eq(1, count_rows('relay_salt'));
+    $dir = temp_dir();
+    try {
+        $sess = [];
+        admin_login($sess);
+        assert_eq(303, admin($sess, ['action' => 'off', 'csrf' => $sess['csrf']], $dir)['status']);
+        assert_eq(0, count_rows('relay_seen'), 'client rows deleted on off');
+        assert_eq(0, count_rows('relay_salt'), 'salts deleted on off');
+        assert_eq(1, count_rows('relay_stat_hour'), 'hourly numbers stay');
+    } finally {
+        remove_dir($dir);
+    }
+};
+$tests['admin_dashboard_runs_the_cleanup'] = function () use ($NOW) {
+    seed_stale_stats($NOW);
+    $sess = [];
+    admin_login($sess, ADMIN_PW, $NOW);
+    admin($sess, [], null, $NOW);
+    assert_eq(0, count_rows('relay_seen'), 'stale client row');
+    assert_eq(0, count_rows('relay_salt'), 'old salt');
+    assert_eq(0, count_rows('relay_stat_hour'), 'hour older than 14 days');
+};
+$tests['next_request_after_idle_runs_the_cleanup'] = function () use ($NOW) {
+    foreach ([fn () => put(BOX, blob(), $NOW), fn () => get(BOX, 0, $NOW)] as $request) {
+        reset_db();
+        seed_stale_stats($NOW);
+        assert_eq(200, $request()['status']);
+        assert_eq(0, count_rows('relay_seen') + count_rows('relay_salt') + count_rows('relay_stat_hour'), 'all stale rows gone');
+    }
+};
+$tests['admin_logout_needs_csrf'] = function () {
+    $sess = [];
+    admin_login($sess);
+    foreach ([[], ['csrf' => 'nope'], ['csrf' => ['x']]] as $bad) {
+        $r = admin($sess, $bad + ['action' => 'logout']);
+        assert_eq(403, $r['status']);
+        assert_eq(null, $r['session']);
+        assert_true(($sess['auth'] ?? false) === true, 'still logged in');
+    }
+};
+$tests['admin_login_waits_for_the_login_lock'] = function () {
+    $other = new PDO(
+        getenv('RELAY_TEST_DSN') ?: 'mysql:host=localhost;dbname=relay_test;charset=utf8mb4',
+        getenv('RELAY_TEST_USER') ?: 'relay',
+        getenv('RELAY_TEST_PASS') ?: 'relay-test-only',
+        [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
+    );
+    $other->query("SELECT GET_LOCK('" . ADMIN_LOGIN_LOCK . "', 0)");
+    try {
+        $sess = [];
+        $r = admin_login($sess);
+        assert_eq(503, $r['status']);
+        assert_true(empty($sess['auth']), 'no login while another check runs');
+        assert_eq(0, count_rows('relay_admin_fail'), 'nothing recorded');
+    } finally {
+        $other->query("SELECT RELEASE_LOCK('" . ADMIN_LOGIN_LOCK . "')");
+    }
+    $sess = [];
+    assert_eq(403, admin_login($sess, 'wrong')['status']);
+    assert_eq(1, (int) $other->query("SELECT GET_LOCK('" . ADMIN_LOGIN_LOCK . "', 0)")->fetchColumn(), 'released after a failure');
+    $other->query("SELECT RELEASE_LOCK('" . ADMIN_LOGIN_LOCK . "')");
+    assert_eq(303, admin_login($sess)['status']);
+    assert_eq(1, (int) $other->query("SELECT GET_LOCK('" . ADMIN_LOGIN_LOCK . "', 0)")->fetchColumn(), 'released after a login');
+    $other->query("SELECT RELEASE_LOCK('" . ADMIN_LOGIN_LOCK . "')");
 };
 $tests['admin_without_hash_stays_locked'] = function () {
     global $db;

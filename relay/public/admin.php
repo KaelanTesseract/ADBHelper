@@ -11,6 +11,8 @@ const ADMIN_MAX_FAILS = 8;          // failed logins ...
 const ADMIN_FAIL_WINDOW = 900;      // ... within 15 minutes lock the login for everyone
 const ADMIN_IDLE_SECONDS = 1800;    // logged out after 30 minutes without a request
 const ADMIN_TZ = 'Europe/Berlin';
+const ADMIN_LOGIN_LOCK = 'adbhelper_relay_admin_login';  // MySQL named lock: one login check at a time
+const ADMIN_LOGIN_LOCK_WAIT = 5;    // seconds to wait for it
 
 function admin_h(string $s): string
 {
@@ -30,6 +32,13 @@ function admin_lock_wait(PDO $db, int $now): int
 function admin_record_fail(PDO $db, int $now): void
 {
     $db->prepare('INSERT INTO relay_admin_fail (at) VALUES (?)')->execute([$now]);
+}
+
+/** Deletes all usage-count client rows and salts (when the relay is switched off). Hourly numbers stay. */
+function admin_forget_clients(PDO $db): void
+{
+    $db->exec('DELETE FROM relay_seen');
+    $db->exec('DELETE FROM relay_salt');
 }
 
 /** Switches the relay off (writes the empty flag file) or on (removes it). Returns an error text or null. */
@@ -118,6 +127,7 @@ function admin_dashboard(string $csrf, string $dir, callable $connect, int $now,
 
     try {
         $db = $connect();
+        relay_stats_prune($db, $now);  // also while the relay is off or idle
         $minute = intdiv($now, 60);
         $online = relay_stats_online($db, $minute - (STATS_WINDOW_MINUTES - 1));
         $rpm = relay_stats_requests($db, $minute - 1);
@@ -158,7 +168,7 @@ function admin_dashboard(string $csrf, string $dir, callable $connect, int $now,
  * @param array{method?:string, post?:array<string,mixed>} $req
  * @param array<string,mixed> $sess the session data (changed in place)
  * @param callable():PDO $connect
- * @param array{hash:?string, relay_enabled:bool} $opt
+ * @param array{hash:?string, relay_enabled:bool, lock_wait?:int} $opt
  * @return array{status:int, headers:array<string,string>, body:string, session:?string}
  *         session: 'regenerate' (new session ID after login), 'destroy' (logout) or null
  */
@@ -194,17 +204,28 @@ function admin_handle(array $req, array &$sess, callable $connect, int $now, str
             }
             try {
                 $db = $connect();
-                $wait = admin_lock_wait($db, $now);
-                if ($wait > 0) {
-                    return admin_login_page($sess['csrf'], 'Too many failed logins. Try again in '
-                        . (int) ceil($wait / 60) . ' minutes.', 429);
+                // Check, verify and record under one named lock, so parallel attempts cannot all pass
+                // the lockout check before any of them is recorded.
+                $got = $db->prepare('SELECT GET_LOCK(?, ?)');
+                $got->execute([ADMIN_LOGIN_LOCK, (int) ($opt['lock_wait'] ?? ADMIN_LOGIN_LOCK_WAIT)]);
+                if ((int) $got->fetchColumn() !== 1) {
+                    return admin_login_page($sess['csrf'], 'Another login is in progress. Please try again.', 503);
                 }
-                $pw = $post['password'] ?? null;
-                if (is_string($pw) && password_verify($pw, $hash)) {
-                    $sess = ['auth' => true, 'seen' => $now, 'csrf' => bin2hex(random_bytes(32))];
-                    return admin_redirect('regenerate');
+                try {
+                    $wait = admin_lock_wait($db, $now);
+                    if ($wait > 0) {
+                        return admin_login_page($sess['csrf'], 'Too many failed logins. Try again in '
+                            . (int) ceil($wait / 60) . ' minutes.', 429);
+                    }
+                    $pw = $post['password'] ?? null;
+                    if (is_string($pw) && password_verify($pw, $hash)) {
+                        $sess = ['auth' => true, 'seen' => $now, 'csrf' => bin2hex(random_bytes(32))];
+                        return admin_redirect('regenerate');
+                    }
+                    admin_record_fail($db, $now);
+                } finally {
+                    $db->prepare('SELECT RELEASE_LOCK(?)')->execute([ADMIN_LOGIN_LOCK]);
                 }
-                admin_record_fail($db, $now);
             } catch (Throwable $e) {
                 // Without the database the lockout cannot be counted, so no login (fail closed).
                 return admin_login_page($sess['csrf'], 'Database not reachable, login is not possible right now. '
@@ -220,6 +241,13 @@ function admin_handle(array $req, array &$sess, callable $connect, int $now, str
             $err = admin_set_off($dir, $action === 'off');
             if ($err !== null) {
                 $sess['flash'] = $err;
+            } elseif ($action === 'off') {
+                // While off no request reaches the database, so nothing would delete the client rows.
+                try {
+                    admin_forget_clients($connect());
+                } catch (Throwable $e) {
+                    // The next request after switching on deletes them.
+                }
             }
         }
         return admin_redirect();
@@ -243,6 +271,8 @@ function admin_main(): void
     $path = rtrim(str_replace('\\', '/', dirname((string) ($_SERVER['SCRIPT_NAME'] ?? '/'))), '/') . '/';
     ini_set('session.use_strict_mode', '1');
     ini_set('session.use_only_cookies', '1');
+    // Keep session files at least as long as the idle timeout (PHP's default is 24 minutes).
+    ini_set('session.gc_maxlifetime', (string) (ADMIN_IDLE_SECONDS + 300));
     session_name('adbh_admin');
     session_set_cookie_params([
         'lifetime' => 0,

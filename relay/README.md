@@ -1,6 +1,6 @@
 # ADBHelper relay
 
-A tiny PHP + MySQL relay. The app and the phone page swap end-to-end encrypted blobs through it. The relay never sees plaintext, never reads IP addresses, and no longer serves any message after 5 minutes and permanently deletes it on the next request to the relay. It also counts how many devices use it (numbers only, hourly history kept 14 days; see "Usage counts" below).
+A tiny PHP + MySQL relay. The app and the phone page swap end-to-end encrypted blobs through it. The relay never sees plaintext, never reads IP addresses, and no longer serves any message after 5 minutes and permanently deletes it on the next request to the relay. It also counts how many devices use it (numbers only; see "Usage counts" below). The relay and the phone page set no cookies; only the admin login page sets a technically necessary session cookie.
 
 Files: `public/api.php` (the API), `public/index.php` + assets (the phone page), `public/admin.php` + `admin.css` (admin page), `schema.sql` (tables), `config.example.php` (template for the real `config.php`), `tools/make_admin_password.php` (admin password, run locally, never uploaded).
 
@@ -34,7 +34,7 @@ How the switch works: "Switch relay off" creates an empty file `relay-off.flag` 
 
 Login lockout: after 8 wrong passwords within 15 minutes the login is closed for everyone (also for you) until the oldest of them is 15 minutes old. It is counted globally because the relay never reads IP addresses. If someone keeps it locked, empty the table `relay_admin_fail` in phpMyAdmin or stop the relay with `RELAY_ENABLED`.
 
-Usage counts (numbers only): ADBHelper sends `"r":"pc"` and the phone page `"r":"phone"` with each poll. The relay keeps a row per polling client for a few minutes, keyed by an HMAC of the mailbox ID with a random salt that changes every day, so these rows cannot be matched with the stored messages. The page shows PCs online and phones watching in the last 2 minutes (several phones of one PC count once) and requests in the last full minute; the history table holds per hour the peak of those numbers for 14 days. Older rows and old salts are deleted automatically.
+Usage counts (numbers only): ADBHelper sends `"r":"pc"` and the phone page `"r":"phone"` with each poll. The relay keeps a row per polling client, keyed by an HMAC of the mailbox ID with a random salt that changes every day, so these rows cannot be matched with the stored messages. A row is used for a few minutes and deleted at the latest on the next request to the relay (the first request of each minute cleans up, also after an idle spell); old salts the same. Switching the relay off on the admin page deletes all client rows and salts at once, because no request reaches the database while it is off. The page shows PCs online and phones watching in the last 2 minutes (several phones of one PC count once) and requests in the last full minute; the history table holds per hour the peak of those numbers for 14 days, then they are deleted on the next request (or when the admin page is opened).
 
 ## Switches (edit the config file on the server, no release needed)
 
