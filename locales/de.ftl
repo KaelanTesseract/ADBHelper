@@ -61,6 +61,7 @@ afk-stages-union-campaign-returned-to-the-floor = Union Campaign ist ohne bestä
 afk-stages-a-confirmation-popup-appeared-after-battle = Nach dem Kampf ist ein Bestätigungsdialog erschienen. Prüfe die Spielverbindung und die aktuelle Ansicht.
 afk-stages-automatic-teams-exhausted-trying-manual-teams = Automatische Teams ausgeschöpft; manuelle Teams werden zuletzt versucht.
 afk-stages-no-further-team-could-be-opened = Kein weiteres vorgeschlagenes Team ließ sich öffnen ({ $error }). Diese Stufe endet wie nach dem letzten Team.
+afk-stages-reopening-stage-for-next-team = Das nächste vorgeschlagene Team ließ sich nicht öffnen ({ $error }). Die Stufe wird neu geöffnet, dann geht es mit dem nächsten Team weiter.
 afk-stages-this-is-not-an-afk-stages = Kein AFK-Stages-Modus
 afk-stages-retrying-navigation-to-the-main-screen = Navigation zur Hauptansicht wird nach einem Spielneustart erneut versucht.
 afk-stages-could-not-reach-the-main-screen = Die Hauptansicht konnte nicht erreicht werden. Bitte Spielverbindung prüfen.

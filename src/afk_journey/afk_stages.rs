@@ -988,6 +988,68 @@ fn team_switch_failure_ends_stage(error: &ActionError, tried: bool) -> bool {
     tried && matches!(error, ActionError::Message(_)) && !error.is_transport()
 }
 
+/// Taps the stage entry and accepts the confirmation the game may show.
+fn enter_stage(
+    serial: &str,
+    (x, y): (u32, u32),
+    size: (u32, u32),
+    cancelled: &AtomicBool,
+) -> Result<(), ActionError> {
+    adb::tap_game_point(serial, x, y, size).map_err(|error| error.to_string())?;
+    settle_cancellable(cancelled)?;
+    let (screen, size) = screenshot(serial)?;
+    if let Some((_, confirm)) = get_match(
+        &screen,
+        &["navigation/confirm.png", "confirm_text.png"],
+        full_screen(),
+        0.78,
+    )? {
+        tap_match(serial, confirm, size)?;
+        settle_cancellable(cancelled)?;
+    }
+    Ok(())
+}
+
+/// Leaves whatever screen blocked the team switch and opens the same stage
+/// again from the AFK page.
+fn reopen_stage(
+    serial: &str,
+    mode: GameMode,
+    cancelled: &AtomicBool,
+    log: &mut impl FnMut(String),
+) -> Result<(), ActionError> {
+    let (screen, size) = navigate_to_afk_stages(serial, cancelled, log)?;
+    let entry = stage_entry_point(&screen, mode)?.ok_or_else(|| {
+        ActionError::from(tr!(
+            "afk-stages-label-is-unavailable-or-already-completed",
+            label = mode.label()
+        ))
+    })?;
+    enter_stage(serial, entry, size, cancelled)
+}
+
+/// How often one stage may be reopened after a team could not be opened.
+const STAGE_REOPENS: u32 = 2;
+
+#[derive(Debug, PartialEq, Eq)]
+enum SwitchFailure {
+    Reopen,
+    EndStage,
+    Propagate,
+}
+
+/// A failed team switch first reopens the stage; only repeated failures end
+/// it like an exhausted team list.
+fn team_switch_failure(error: &ActionError, tried: bool, reopens: u32) -> SwitchFailure {
+    if !team_switch_failure_ends_stage(error, tried) {
+        SwitchFailure::Propagate
+    } else if reopens < STAGE_REOPENS {
+        SwitchFailure::Reopen
+    } else {
+        SwitchFailure::EndStage
+    }
+}
+
 pub(super) fn play_one_stage(
     serial: &str,
     log: &mut impl FnMut(String),
@@ -1031,6 +1093,7 @@ pub(super) fn play_one_stage(
         return Ok(StageResult::FormationFailed);
     }
 
+    let mut reopens = 0;
     for &pass in formation_passes(settings.skip_manual_formations) {
         if matches!(first.slot, TeamSlot::Ranked(saved_pass, _) if pass < saved_pass) {
             continue;
@@ -1056,14 +1119,34 @@ pub(super) fn play_one_stage(
                 pass,
             ) {
                 Ok(choice) => choice,
-                Err(error) if team_switch_failure_ends_stage(&error, tried) => {
-                    log(tr!(
-                        "afk-stages-no-further-team-could-be-opened",
-                        error = error.to_string()
-                    ));
-                    return Ok(StageResult::FormationFailed);
-                }
-                Err(error) => return Err(error),
+                Err(error) => match team_switch_failure(&error, tried, reopens) {
+                    SwitchFailure::Reopen => {
+                        reopens += 1;
+                        log(tr!(
+                            "afk-stages-reopening-stage-for-next-team",
+                            error = error.to_string()
+                        ));
+                        match reopen_stage(serial, settings.mode, cancelled, log) {
+                            Ok(()) => continue,
+                            Err(reopen) if team_switch_failure_ends_stage(&reopen, tried) => {
+                                log(tr!(
+                                    "afk-stages-no-further-team-could-be-opened",
+                                    error = reopen.to_string()
+                                ));
+                                return Ok(StageResult::FormationFailed);
+                            }
+                            Err(reopen) => return Err(reopen),
+                        }
+                    }
+                    SwitchFailure::EndStage => {
+                        log(tr!(
+                            "afk-stages-no-further-team-could-be-opened",
+                            error = error.to_string()
+                        ));
+                        return Ok(StageResult::FormationFailed);
+                    }
+                    SwitchFailure::Propagate => return Err(error),
+                },
             };
             let slot = match choice {
                 FormationChoice::Copied => TeamSlot::Ranked(pass, formation_number),
@@ -1612,20 +1695,8 @@ where
             end: ModeEnd::Unavailable,
         });
     };
-    adb::tap_game_point(serial, x, y, size).map_err(|error| error.to_string())?;
+    enter_stage(serial, (x, y), size, cancelled)?;
     log(tr!("afk-stages-selected-label", label = mode.label()));
-    settle_cancellable(cancelled)?;
-
-    let (screen, size) = screenshot(serial)?;
-    if let Some((_, confirm)) = get_match(
-        &screen,
-        &["navigation/confirm.png", "confirm_text.png"],
-        full_screen(),
-        0.78,
-    )? {
-        tap_match(serial, confirm, size)?;
-        settle_cancellable(cancelled)?;
-    }
 
     progress(ProgressEvent::ModeEntered(mode));
     let mut cleared: u32 = 0;
@@ -2122,6 +2193,32 @@ mod tests {
                 assert!(live_battle_skip(&screen, mode).unwrap().is_none());
             }
         }
+    }
+
+    #[test]
+    fn a_blocked_team_switch_reopens_the_stage_before_ending_it() {
+        let blocked: ActionError = "Timed out waiting for battle/records.png.".into();
+        assert_eq!(
+            team_switch_failure(&blocked, true, 0),
+            SwitchFailure::Reopen
+        );
+        assert_eq!(
+            team_switch_failure(&blocked, true, 1),
+            SwitchFailure::Reopen
+        );
+        assert_eq!(
+            team_switch_failure(&blocked, true, STAGE_REOPENS),
+            SwitchFailure::EndStage
+        );
+        // Before any battle the problem is still reported.
+        assert_eq!(
+            team_switch_failure(&blocked, false, 0),
+            SwitchFailure::Propagate
+        );
+        assert_eq!(
+            team_switch_failure(&ActionError::Cancelled, true, 0),
+            SwitchFailure::Propagate
+        );
     }
 
     #[test]

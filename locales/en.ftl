@@ -61,6 +61,7 @@ afk-stages-union-campaign-returned-to-the-floor = Union Campaign returned to the
 afk-stages-a-confirmation-popup-appeared-after-battle = A confirmation popup appeared after battle. Check the game connection and screen.
 afk-stages-automatic-teams-exhausted-trying-manual-teams = Automatic teams exhausted. Trying manual teams.
 afk-stages-no-further-team-could-be-opened = No further suggested team could be opened ({ $error }). Ending this stage like an exhausted team list.
+afk-stages-reopening-stage-for-next-team = The next suggested team could not be opened ({ $error }). Reopening the stage and continuing with the next team.
 afk-stages-this-is-not-an-afk-stages = This is not an AFK Stages mode
 afk-stages-retrying-navigation-to-the-main-screen = Retrying navigation to the main screen after a game restart.
 afk-stages-could-not-reach-the-main-screen = Could not reach the main screen. Check the game connection.
