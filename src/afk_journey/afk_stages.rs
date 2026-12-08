@@ -1111,7 +1111,26 @@ fn season_button_region() -> Rect {
     }
 }
 
+/// With one track finished the page keeps a single wide Phantimal Challenge
+/// button, which opens the Season stages.
+fn phantimal_challenge(screen: &GrayImage) -> Result<Option<Match>, ActionError> {
+    find_template(
+        screen,
+        "afk_stages/phantimal_challenge.png",
+        Rect {
+            x: 0,
+            y: BASE_RESOLUTION.1 * 7 / 10,
+            width: BASE_RESOLUTION.0,
+            height: BASE_RESOLUTION.1 * 3 / 10,
+        },
+        0.8,
+    )
+}
+
 fn afk_stages_visible(screen: &GrayImage) -> Result<bool, ActionError> {
+    if phantimal_challenge(screen)?.is_some() {
+        return Ok(true);
+    }
     Ok(find_template(
         screen,
         "afk_stages/season_battle.png",
@@ -1214,6 +1233,10 @@ fn stage_entry_point(
             | GameMode::HeroBoxScan
             | GameMode::Fishing => return Err(tr!("afk-stages-this-is-not-an-afk-stages").into()),
         }));
+    }
+    if let Some(button) = phantimal_challenge(screen)? {
+        // Only the Season track is left; the normal stages are finished.
+        return Ok((mode == GameMode::SeasonAfkStages).then(|| button.center()));
     }
     if mode == GameMode::AfkStages {
         if let Some(button) = large {
@@ -2098,6 +2121,22 @@ mod tests {
                 assert!(live_battle_skip(&screen, mode).unwrap().is_none());
             }
         }
+    }
+
+    #[test]
+    fn single_phantimal_button_opens_season_and_ends_normal_stages() {
+        let template = load_template("afk_stages/phantimal_challenge.png").unwrap();
+        let mut screen = GrayImage::from_pixel(1080, 1920, image::Luma([235]));
+        image::imageops::replace(&mut screen, &template, 285, 1562);
+        assert!(afk_stages_visible(&screen).unwrap());
+        let (x, y) = stage_entry_point(&screen, GameMode::SeasonAfkStages)
+            .unwrap()
+            .expect("Season entry");
+        assert!((285..835).contains(&x) && (1562..1640).contains(&y));
+        assert_eq!(
+            stage_entry_point(&screen, GameMode::AfkStages).unwrap(),
+            None
+        );
     }
 
     #[test]
