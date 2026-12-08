@@ -95,6 +95,7 @@ Verfügbare Events zuerst umsetzen. Titan Reaver und Synergy & CC benötigen die
 
 ## Release-Stand
 
+- 0.8.1: AFK Stages erkennt den einzelnen Knopf „Phantimal Challenge“, der nach Abschluss der normalen Stufen übrig bleibt; Season startet darüber, Normal gilt als erledigt statt mit Timeout abzubrechen. 507 automatisierte Tests bestanden. [GitHub-Release](https://github.com/KaelanTesseract/ADBHelper/releases/tag/v0.8.1)
 - 0.8.0: Fernsteuerung per Handy über ein Ende-zu-Ende-verschlüsseltes Relay auf dennis-guse.de (standardmäßig aus, Kopplung per QR-Code, ohne Konto); Noble Tavern liest den Briefzähler Ziffer für Ziffer, ein unklarer Schritt sperrt nur noch sich selbst; serde_json 1.0.157 (RUSTSEC-2026-0649/0650). 506 automatisierte Tests bestanden. [GitHub-Release](https://github.com/KaelanTesseract/ADBHelper/releases/tag/v0.8.0)
 - 0.7.5: Die Daily kauft die Diamant-Sanduhren wieder; sie bestätigt die Frage „Use 💎x50 to get 120 minutes worth of AFK Rewards?“ nur zum geplanten Preis. 431 automatisierte Tests bestanden. [GitHub-Release](https://github.com/KaelanTesseract/ADBHelper/releases/tag/v0.7.5)
 - 0.7.4: Die Update-Prüfung nutzt nicht mehr die begrenzte GitHub-API, daher erscheint „Update check failed: http status: 403“ nicht mehr (wirksam erst nach dem Update auf 0.7.4); begrenzt GitHub die Anfragen, zeigt ADBHelper eine klare Meldung. 431 automatisierte Tests bestanden. [GitHub-Release](https://github.com/KaelanTesseract/ADBHelper/releases/tag/v0.7.4)
