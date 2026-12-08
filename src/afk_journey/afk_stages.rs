@@ -2006,9 +2006,10 @@ mod tests {
         let mut log = |message| println!("{message}");
         for mode in [GameMode::SeasonAfkStages, GameMode::AfkStages] {
             let (screen, size) = navigate_to_afk_stages(&serial, &cancelled, &mut log).unwrap();
-            let (x, y) = stage_entry_point(&screen, mode)
-                .unwrap()
-                .expect("stage entry");
+            let Some((x, y)) = stage_entry_point(&screen, mode).unwrap() else {
+                println!("{} is unavailable or already completed.", mode.label());
+                continue;
+            };
             adb::tap_game_point(&serial, x, y, size).unwrap();
             let formation = poll_for_match(
                 &serial,
