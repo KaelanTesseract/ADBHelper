@@ -313,9 +313,54 @@ impl Routine {
     }
 }
 
+/// Whether an action may be a step of a custom routine: only the rewards,
+/// heroes and shop actions, never battles or the scan/utility modes.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "used by the custom routine editor in a later task"
+    )
+)]
+pub fn custom_routine_allows(action: Action) -> bool {
+    [
+        DailyCategory::Rewards,
+        DailyCategory::Heroes,
+        DailyCategory::Shop,
+    ]
+    .iter()
+    .any(|category| category.actions().contains(&action))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn custom_routine_allows_only_rewards_heroes_and_shop_actions() {
+        for category in [
+            DailyCategory::Rewards,
+            DailyCategory::Heroes,
+            DailyCategory::Shop,
+        ] {
+            for action in category.actions() {
+                assert!(custom_routine_allows(*action), "{action:?}");
+            }
+        }
+        for action in DailyCategory::Battles.actions() {
+            assert!(!custom_routine_allows(*action), "{action:?}");
+        }
+        for action in [
+            Action::Daily,
+            Action::HeroScan,
+            Action::GuildScan,
+            Action::HeroDatabase,
+            Action::HeroBoxScan,
+            Action::Fishing,
+        ] {
+            assert!(!custom_routine_allows(action), "{action:?}");
+        }
+    }
 
     #[test]
     fn paid_budget_is_bounded_and_old_routines_remain_free_only() {

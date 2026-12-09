@@ -905,3 +905,4 @@ remote-error-new-code = No new code could be saved, the old one stays valid: { $
 remote-new-code-done = Remote control: new code created. Pair your phones again.
 remote-worker-stopped = Remote control stopped unexpectedly. Switch it on again to restart it.
 remote-code-created = Remote control: code created. Scan the QR code in Settings to pair a phone.
+settings-limit-out-of-range = { $what } must be between { $min } and { $max }.

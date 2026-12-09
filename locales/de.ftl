@@ -905,3 +905,4 @@ remote-error-new-code = Es konnte kein neuer Code gespeichert werden, der alte b
 remote-new-code-done = Fernsteuerung: neuer Code erzeugt. Kopple deine Handys neu.
 remote-worker-stopped = Die Fernsteuerung wurde unerwartet beendet. Schalte sie wieder ein, um sie neu zu starten.
 remote-code-created = Fernsteuerung: Code erzeugt. Scanne den QR-Code in den Einstellungen, um ein Handy zu koppeln.
+settings-limit-out-of-range = { $what } muss zwischen { $min } und { $max } liegen.

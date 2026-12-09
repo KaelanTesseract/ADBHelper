@@ -1,6 +1,7 @@
 //! The Daily routine editor with drag-and-drop ordering.
 
 use super::*;
+use crate::settings_limits as limits;
 
 impl PlayerApp {
     pub(super) fn show_daily_settings(&mut self, context: &egui::Context) {
@@ -97,11 +98,11 @@ impl PlayerApp {
                                         if action == StageAction::DiamondHourglasses {
                                             ui.horizontal(|ui| {
                                                 ui.label(tr!("app-daily-editor-daily-purchases"));
-                                                ui.add(egui::DragValue::new(&mut diamond_settings.purchases).range(1..=10));
+                                                ui.add(egui::DragValue::new(&mut diamond_settings.purchases).range(limits::DIAMOND_PURCHASES));
                                             });
                                             ui.horizontal(|ui| {
                                                 ui.label(tr!("app-daily-editor-daily-diamond-budget"));
-                                                ui.add(egui::DragValue::new(&mut diamond_settings.budget).range(0..=5000).speed(10));
+                                                ui.add(egui::DragValue::new(&mut diamond_settings.budget).range(limits::DIAMOND_BUDGET).speed(10));
                                             });
                                             ui.small(tr!("app-daily-editor-earlier-purchases-today-count-toward-both"));
                                         }
@@ -113,7 +114,7 @@ impl PlayerApp {
                                             ] {
                                                 ui.horizontal(|ui| {
                                                     ui.label(label);
-                                                    ui.add(egui::DragValue::new(budget).range(0..=100_000));
+                                                    ui.add(egui::DragValue::new(budget).range(limits::EMPORIUM_BUDGET));
                                                 });
                                             }
                                             ui.checkbox(&mut emporium_settings.full_price_affinity, tr!("app-daily-editor-include-full-price-affinity-items"));

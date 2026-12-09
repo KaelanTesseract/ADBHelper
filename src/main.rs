@@ -18,6 +18,7 @@ mod release_signature;
 mod remote;
 mod routine;
 mod settings;
+mod settings_limits;
 mod text_raster;
 mod timing;
 mod updater;

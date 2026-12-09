@@ -1,5 +1,14 @@
 use std::{io, path::PathBuf};
 
+#[cfg(test)]
+pub fn file(name: &str) -> io::Result<PathBuf> {
+    Ok(std::env::temp_dir()
+        .join(format!("adbhelper-test-{}", std::process::id()))
+        .join("ADBHelper")
+        .join(name))
+}
+
+#[cfg(not(test))]
 pub fn file(name: &str) -> io::Result<PathBuf> {
     let directory = if cfg!(target_os = "windows") {
         std::env::var_os("APPDATA").map(PathBuf::from)
@@ -29,4 +38,13 @@ pub fn write(name: &str, bytes: &[u8]) -> io::Result<()> {
         let _ = std::fs::remove_file(temporary);
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn test_builds_never_use_the_real_settings_folder() {
+        let path = super::file("x.json").unwrap();
+        assert!(path.starts_with(std::env::temp_dir()));
+    }
 }

@@ -4,6 +4,7 @@
 
 use super::{ActionBattleOptions, PlayerApp};
 use crate::afk_journey::arena::OpponentPosition;
+use crate::settings_limits as limits;
 use serde::{Deserialize, Serialize};
 
 const FILE: &str = "settings.json";
@@ -42,8 +43,14 @@ impl From<SavedBattle> for ActionBattleOptions {
             suggested_formations: saved.suggested_formations,
             current_team_first: saved.current_team_first,
             skip_manual_formations: saved.skip_manual_formations,
-            max_formations: saved.max_formations.clamp(1, 10),
-            attempts_per_formation: saved.attempts_per_formation.clamp(1, 10),
+            max_formations: saved.max_formations.clamp(
+                *limits::MAX_FORMATIONS.start(),
+                *limits::MAX_FORMATIONS.end(),
+            ),
+            attempts_per_formation: saved.attempts_per_formation.clamp(
+                *limits::ATTEMPTS_PER_FORMATION.start(),
+                *limits::ATTEMPTS_PER_FORMATION.end(),
+            ),
         }
     }
 }

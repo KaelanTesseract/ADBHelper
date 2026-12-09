@@ -1,6 +1,7 @@
 //! The settings popup of a single action.
 
 use super::*;
+use crate::settings_limits as limits;
 
 impl PlayerApp {
     pub(super) fn show_action_settings_dialog(&mut self, context: &egui::Context) {
@@ -103,7 +104,7 @@ impl PlayerApp {
                                                     egui::DragValue::new(
                                                         &mut self.dream_battle_limit,
                                                     )
-                                                    .range(1..=dream_realm::MAX_BATTLES),
+                                                    .range(limits::DREAM_BATTLES),
                                                 )
                                                 .changed()
                                             {
@@ -144,7 +145,7 @@ impl PlayerApp {
                                                 egui::DragValue::new(
                                                     &mut self.arena_settings.attempts,
                                                 )
-                                                .range(1..=5),
+                                                .range(limits::ARENA_ATTEMPTS),
                                             );
                                         });
                                         design_system::active_checkbox(
@@ -169,7 +170,7 @@ impl PlayerApp {
                                                 egui::DragValue::new(
                                                     &mut self.supreme_settings.attempts,
                                                 )
-                                                .range(1..=10),
+                                                .range(limits::SUPREME_ATTEMPTS),
                                             );
                                         });
                                         ui.small(tr!(
@@ -377,11 +378,14 @@ pub(super) fn show_battle_options(ui: &mut egui::Ui, options: &mut ActionBattleO
             ui.label(tr!("app-action-settings-recommended-teams"));
             ui.add_enabled(
                 options.suggested_formations,
-                egui::DragValue::new(&mut options.max_formations).range(1..=10),
+                egui::DragValue::new(&mut options.max_formations).range(limits::MAX_FORMATIONS),
             );
             ui.end_row();
             ui.label(tr!("app-action-settings-attempts-per-team"));
-            ui.add(egui::DragValue::new(&mut options.attempts_per_formation).range(1..=10));
+            ui.add(
+                egui::DragValue::new(&mut options.attempts_per_formation)
+                    .range(limits::ATTEMPTS_PER_FORMATION),
+            );
             ui.end_row();
         });
     ui.add_space(SpaceTokens::SM);
