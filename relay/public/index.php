@@ -31,6 +31,11 @@ header('Content-Type: text/html; charset=utf-8');
   <section id="remote" hidden>
     <p id="conn" class="conn"></p>
     <p id="proto" class="warn" hidden></p>
+    <nav class="views">
+      <button id="view-control" type="button"></button>
+      <button id="view-settings" type="button"></button>
+    </nav>
+    <div id="control-view">
     <div class="card">
       <h2 id="h-emulator"></h2>
       <p id="emulator" class="value"></p>
@@ -40,6 +45,10 @@ header('Content-Type: text/html; charset=utf-8');
     <div class="card">
       <h2 id="h-actions"></h2>
       <div id="actions" class="actions"></div>
+      <div id="routines-box" hidden>
+        <h2 id="h-routines"></h2>
+        <div id="routines" class="actions"></div>
+      </div>
       <button id="stop" class="stop" type="button" disabled></button>
       <p id="cmd-status" class="muted"></p>
     </div>
@@ -53,6 +62,10 @@ header('Content-Type: text/html; charset=utf-8');
         <button id="refresh-daily" class="small" type="button"></button>
       </div>
       <div id="daily-result" class="daily"></div>
+    </div>
+    </div>
+    <div id="settings-view" hidden>
+      <div id="settings-body" class="card settings"></div>
     </div>
     <p id="dev" class="muted"></p>
     <button id="forget" class="link" type="button"></button>

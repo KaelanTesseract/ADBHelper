@@ -240,3 +240,141 @@ button.link {
 .daily div {
   padding: 2px 0;
 }
+
+/* View switch and settings view (spec §6.4). */
+.views {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 0 0 12px;
+}
+
+.views button.current {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.settings h3 {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+  margin: 12px 0 8px;
+}
+
+.settings h3:first-child {
+  margin-top: 0;
+}
+
+.settings .row h2 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.settings .row {
+  margin-bottom: 8px;
+}
+
+.actions button {
+  overflow-wrap: anywhere;
+}
+
+button.wide {
+  width: 100%;
+  margin: 0 0 8px;
+}
+
+.form-section {
+  background: var(--section);
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  padding: 8px 10px;
+  margin: 0 0 8px;
+}
+
+.form-section h3 {
+  margin-top: 0;
+}
+
+label.check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+}
+
+label.check input {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  accent-color: var(--accent);
+}
+
+label.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 0 8px;
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+input[type="number"],
+input[type="text"],
+select {
+  font: inherit;
+  font-size: 15px;
+  color: var(--text);
+  background: var(--field);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  min-height: 44px;
+  padding: 8px 10px;
+  width: 100%;
+}
+
+input:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+input:disabled,
+select:disabled {
+  opacity: 0.45;
+}
+
+.steps {
+  margin: 0 0 8px;
+}
+
+.step {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.step-label {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.form-status.error {
+  color: #e5737b;
+}
+
+.form-buttons {
+  display: grid;
+  gap: 8px;
+}
+
+button.primary {
+  border-color: var(--accent-edge);
+  color: var(--accent);
+}
+
+button.danger {
+  background: var(--danger);
+  border-color: var(--danger);
+}
