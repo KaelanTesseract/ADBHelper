@@ -64,8 +64,10 @@ impl PlayerApp {
         };
         self.update_dialog_open = false;
         self.action_settings_dialog = None;
+        let id = id.filter(|id| self.custom_routines.get(*id).is_some());
         self.custom_editor = Some(CustomEditor {
-            id: id.filter(|id| self.custom_routines.get(*id).is_some()),
+            id,
+            stored: id.map(|_| (name.clone(), routine.clone())),
             name,
             routine,
             error: None,
@@ -163,8 +165,12 @@ impl PlayerApp {
 
     /// Keeps the open editor in step with the stored routine, which the
     /// phone may have changed: a deleted routine closes the dialog, and a
-    /// changed one is copied in so the next PC edit does not revert it. An
-    /// invalid name the dialog is holding back stays as typed.
+    /// changed one is copied in so the next PC edit does not revert it.
+    /// "Changed" means the store moved away from what the editor last saved
+    /// or copied, not that it differs from the typed text: the store keeps
+    /// the cleaned name, the field keeps what was typed (a trailing space
+    /// while typing "Morning run"). An invalid name the dialog is holding
+    /// back stays as typed.
     pub(super) fn sync_custom_editor(&mut self) {
         let Some(editor) = self.custom_editor.as_mut() else {
             return;
@@ -172,16 +178,18 @@ impl PlayerApp {
         let Some(id) = editor.id else {
             return;
         };
-        match self.custom_routines.get(id) {
-            None => self.custom_editor = None,
-            Some(stored) => {
-                if editor.error.is_none()
-                    && (stored.name != editor.name || stored.routine != editor.routine)
-                {
-                    editor.name = stored.name.clone();
-                    editor.routine = stored.routine.clone();
-                }
-            }
+        let Some(stored) = self.custom_routines.get(id) else {
+            self.custom_editor = None;
+            return;
+        };
+        let unchanged = editor
+            .stored
+            .as_ref()
+            .is_some_and(|(name, routine)| *name == stored.name && *routine == stored.routine);
+        if !unchanged && editor.error.is_none() {
+            editor.name = stored.name.clone();
+            editor.routine = stored.routine.clone();
+            editor.stored = Some((stored.name.clone(), stored.routine.clone()));
         }
     }
 
@@ -211,12 +219,19 @@ impl PlayerApp {
             self.custom_routines_error = None;
         }
         editor.error = result.err();
+        // What the store now holds (cleaned name), so a sync only follows
+        // changes made elsewhere.
+        if let Some(stored) = editor.id.and_then(|id| self.custom_routines.get(id)) {
+            editor.stored = Some((stored.name.clone(), stored.routine.clone()));
+        }
     }
 }
 
 /// The custom routine being edited; `id` is `None` until it is first saved.
 pub(super) struct CustomEditor {
     pub(super) id: Option<u32>,
+    /// The stored name and routine as the editor last saved or copied them.
+    pub(super) stored: Option<(String, Routine)>,
     pub(super) name: String,
     pub(super) routine: Routine,
     pub(super) error: Option<String>,
@@ -490,6 +505,7 @@ mod tests {
     fn draft(name: &str) -> CustomEditor {
         CustomEditor {
             id: None,
+            stored: None,
             name: name.into(),
             routine: Routine {
                 steps: vec![StageAction::MailRewards],
@@ -580,6 +596,24 @@ mod tests {
         app.sync_custom_editor();
 
         assert!(app.custom_editor.is_none());
+    }
+
+    #[test]
+    fn a_typed_trailing_space_survives_the_sync() {
+        let mut app = PlayerApp::for_tests();
+        let mut editor = draft("Morning");
+        app.save_custom_editor(&mut editor);
+        let id = editor.id.unwrap();
+        app.open_custom_editor(Some(id));
+
+        let mut editor = app.custom_editor.take().unwrap();
+        editor.name = "Morning ".into();
+        app.save_custom_editor(&mut editor);
+        assert_eq!(app.custom_routines.get(id).unwrap().name, "Morning");
+        app.custom_editor = Some(editor);
+        app.sync_custom_editor();
+
+        assert_eq!(app.custom_editor.as_ref().unwrap().name, "Morning ");
     }
 
     #[test]
