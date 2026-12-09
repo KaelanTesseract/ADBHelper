@@ -62,6 +62,7 @@ No Rust installation is needed. Uninstall through **Windows Settings → Apps**;
 | **Dream Realm** | Challenges the boss with your in-game formation and uses Skip when available. The default is up to two battles per run, adjustable in the action settings. Extra Gold attempts are opt-in. As a Daily step, it collects yesterday's ranking reward and can stop early once today's ranking is recorded. |
 | **Arena** | Plays daily Arena battles with your in-game team. Can claim up to two additional attempts when their zero-diamond price is confirmed. |
 | **Supreme Arena** | Plays daily challenges with your three in-game formations and your selected left, middle, or right opponent. |
+| **Forge Equipment** | Opens every class in the Resonating Hall equipment view, recycles old equipment when **Recycle** is shown, and forges every item that shows **Forge** to the class's maximum forging level. When gold or crystals run out, it continues with the next class. |
 
 AFK Stages, Legend Trial, Union Campaign, and Dura's Trials use their own PvE team settings. Dream Realm, Arena, and Supreme Arena use formations already configured in the game.
 
@@ -105,7 +106,7 @@ For Dura's Trials, the selected stage's button determines the action. ADBHelper 
 
 ## Scanners
 
-Start either scanner from the dashboard with AFK Journey set to English. ADBHelper saves JSON exports in a new run folder under `%APPDATA%\ADBHelper\scans`. Use **Copy export path** on the action card after the scan.
+Both scanners are marked **Beta** on the dashboard because they are not yet fully tested. Start either scanner from the dashboard with AFK Journey set to English. ADBHelper saves JSON exports in a new run folder under `%APPDATA%\ADBHelper\scans`. Use **Copy export path** on the action card after the scan.
 
 - **AFKJ Tracker Scan** reads hero ascension and exclusive weapon levels from the roster. Import the completed `afkj_tracker_backup.json` in [AFKJ Tracker](https://afkj-tracker.vercel.app/). Review any file marked `partial` before importing.
 - **Guild Manager Scan** exports the selected Dream Realm days, Supreme Arena, the active Season AFK phase, and guild activeness. The optional `guild_states` API URL from [AFKJ Guild Manager](https://afkj-guildmanager.vercel.app/) lets ADBHelper read the roster from Supabase for matching names and IDs. URL and key are saved in the Windows Credential Manager, and the key is only sent as a request header. **Forget saved access** removes them. Import the local JSON files in Guild Manager.
@@ -149,7 +150,7 @@ Optional and **off by default**: while it is off, ADBHelper opens no connection 
 - **Pair:** switch on **Settings → Remote control**, then scan the QR code with your phone or open the copied link on it. Bookmark the page or add it to your home screen to open it again later.
 - **On the phone:** see the device, the running action, Daily progress and the same Activity panel as on the PC (current or last game mode and the counters per mode); start Daily, AFK Stages, Season Legend Trial, Union Campaign, Dura's Trials, Arena, Supreme Arena or Dream Realm; stop the run; view the last Daily result.
 - **Settings from the phone:** change the settings of the start-able actions, the Daily routine and your custom routines, and start custom routines. Changes are applied on the PC only while no run is active and are checked against the same limits as on the PC.
-- **PC only:** Hero Scan, Guild Manager Scan, Fishing, general settings, device connection and updates.
+- **PC only:** Hero Scan, Guild Manager Scan, Fishing, Forge Equipment, general settings, device connection and updates.
 - **Privacy:** messages pass through a small relay on dennis-guse.de and are end-to-end encrypted; the key is created on your PC and never sent to the server, and the relay stops serving every message after 5 minutes and permanently deletes it on the next request to the relay. The relay also counts how many devices use it: a separate, daily salted key is used only for a few minutes and deleted at the latest on the next request to the relay; the hourly numbers are kept 14 days, then also deleted on the next request. The relay and the phone page set no cookies (only the admin login page sets a session cookie). Details (German): [relay/PRIVACY.de.md](relay/PRIVACY.de.md).
 - **Keep the link private:** the bookmark URL contains the key to your PC. Do not sync it to shared browsers or other people's devices (bookmark sync in Chrome or iCloud copies it), and do not share screenshots of the QR code. If a phone is lost or the link was shared, choose **Generate new code**; all paired phones are disconnected.
 
