@@ -433,7 +433,9 @@ function renderState(state) {
   const daily = state.daily && typeof state.daily === "object" ? state.daily : null;
   if (daily && Array.isArray(daily.steps) && Number.isInteger(daily.step) && daily.steps.length) {
     const label = isStr(daily.steps[daily.step]) ? daily.steps[daily.step] : "";
-    setText(ui.dailyStep, t("dailyStep", { step: daily.step + 1, steps: daily.steps.length, label }));
+    // A custom routine reports its steps here too; its name is in the running line.
+    const stepKey = isStr(state.action) && state.action.startsWith("routine:") ? "routineStep" : "dailyStep";
+    setText(ui.dailyStep, t(stepKey, { step: daily.step + 1, steps: daily.steps.length, label }));
     ui.dailyStep.hidden = false;
   } else {
     ui.dailyStep.hidden = true;
@@ -503,7 +505,9 @@ function handleSettings(msg) {
 
 function renderRoutineButtons() {
   const routines = S.settings ? validRoutines(S.settings) : [];
-  const key = JSON.stringify(routines.map((r) => [r.id, r.name]));
+  // A routine without steps cannot run (the PC disables its button too).
+  const empty = (r) => !Array.isArray(r.steps) || r.steps.length === 0;
+  const key = JSON.stringify(routines.map((r) => [r.id, r.name, empty(r)]));
   if (key !== S.routinesKey) {
     S.routinesKey = key;
     while (ui.routines.firstChild) ui.routines.removeChild(ui.routines.firstChild);
@@ -512,6 +516,7 @@ function renderRoutineButtons() {
       button.type = "button";
       button.textContent = r.name;
       button.dataset.id = `routine:${r.id}`;
+      if (empty(r)) button.dataset.empty = "1";
       button.addEventListener("click", () => sendCommand("start_routine", { rid: r.id }));
       ui.routines.appendChild(button);
     }
@@ -778,7 +783,9 @@ function updateButtons() {
   if (!S) return;
   const can = challengeFresh() && !S.pending;
   const busy = !!S.state && S.state.busy === true;
-  for (const button of [...ui.actions.children, ...ui.routines.children]) button.disabled = !can || busy;
+  for (const button of [...ui.actions.children, ...ui.routines.children]) {
+    button.disabled = !can || busy || button.dataset.empty === "1";
+  }
   ui.stop.disabled = !can || !busy;
   if (!S.pending && !challengeFresh() && !ui.cmdStatus.textContent) {
     setText(ui.cmdStatus, t("waitChallenge"));

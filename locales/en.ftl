@@ -931,4 +931,5 @@ custom-routine-emporium-diamonds = Emporium diamonds budget
 custom-routine-emporium-pal-coins = Emporium pal coins budget
 custom-routine-emporium-dream-fragments = Emporium dream fragments budget
 remote-settings-changed-from-phone = Settings of { $area } changed from phone { $dev }.
+remote-settings-too-large = The settings are too large for the phone ({ $bytes } of at most { $limit } bytes) and were not sent.
 remote-error-not-saved = Applied, but not saved: { $error }

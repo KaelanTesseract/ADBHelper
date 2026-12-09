@@ -193,10 +193,10 @@ async function main() {
   assert.equal(again.actions.arena.attempts, 5);
   log("get_settings ok, rev", again.rev);
 
-  const set = await phone.command("set_action", { a: "arena", v: { attempts: 7, claim_free: true } });
+  const set = await phone.command("set_action", { a: "arena", v: { attempts: 4, claim_free: true } });
   assert.equal(set.ack.ok, true, `set_action ack: ${set.ack.msg}`);
   const changed = await phone.until("new settings", () => phone.settings && phone.settings.rev > again.rev && phone.settings);
-  assert.equal(changed.actions.arena.attempts, 7);
+  assert.equal(changed.actions.arena.attempts, 4);
   assert.equal(changed.actions.arena.claim_free, true);
   log("set_action arena acked, settings rev", changed.rev);
 

@@ -56,6 +56,12 @@ pub enum WorkerEvent {
         command: RemoteCommand,
     },
     Status(RemoteStatus),
+    /// A settings message did not fit into one relay message and was not
+    /// sent; reported once until a settings message fits again.
+    SettingsTooLarge {
+        bytes: usize,
+        limit: usize,
+    },
 }
 
 /// What the app sends to the worker.
@@ -95,6 +101,8 @@ pub struct WorkerState {
     settings: Option<SettingsMessage>,
     /// The phone wants the settings and they were not published yet.
     settings_wanted: bool,
+    /// An oversized settings message was reported; cleared when one fits.
+    settings_too_large_reported: bool,
     more_waiting: bool,
 }
 
@@ -128,6 +136,7 @@ impl WorkerState {
             last_daily_wanted: false,
             settings: None,
             settings_wanted: false,
+            settings_too_large_reported: false,
             more_waiting: false,
         }
     }
@@ -304,6 +313,13 @@ impl WorkerState {
                         &self.keys.seal(Direction::ToPhone, &json),
                     )?;
                     self.q += 1;
+                    self.settings_too_large_reported = false;
+                } else if !self.settings_too_large_reported {
+                    self.settings_too_large_reported = true;
+                    self.emit(WorkerEvent::SettingsTooLarge {
+                        bytes: json.len(),
+                        limit: MAX_OUTGOING_PLAINTEXT,
+                    });
                 }
                 self.settings_wanted = false;
             }
@@ -702,7 +718,7 @@ mod tests {
                 .try_iter()
                 .filter_map(|e| match e {
                     WorkerEvent::Command { dev, command, .. } => Some((dev, command)),
-                    WorkerEvent::Status(_) => None,
+                    WorkerEvent::Status(_) | WorkerEvent::SettingsTooLarge { .. } => None,
                 })
                 .collect()
         }
@@ -712,7 +728,7 @@ mod tests {
                 .try_iter()
                 .filter_map(|e| match e {
                     WorkerEvent::Status(s) => Some(s),
-                    WorkerEvent::Command { .. } => None,
+                    WorkerEvent::Command { .. } | WorkerEvent::SettingsTooLarge { .. } => None,
                 })
                 .collect()
         }
@@ -1044,6 +1060,38 @@ mod tests {
         assert_eq!(settings_published(&h).len(), 1);
         h.run(2);
         assert_eq!(settings_published(&h).len(), 1, "only once");
+    }
+
+    #[test]
+    fn oversized_settings_are_reported_once() {
+        let mut h = harness();
+        let mut big = settings_message(1);
+        big.catalog = (0..4000)
+            .map(|n| crate::remote::settings_msg::CatalogEntry {
+                id: format!("step_{n}"),
+                label: "x".repeat(40),
+                category: String::new(),
+                custom: false,
+            })
+            .collect();
+        h.updates.send(AppUpdate::Settings(big.clone())).unwrap();
+        h.watch();
+        h.run(0);
+        big.rev = 2;
+        h.updates.send(AppUpdate::Settings(big)).unwrap();
+        h.run(1);
+        assert!(settings_published(&h).is_empty());
+        let reports: Vec<WorkerEvent> = h
+            .events
+            .try_iter()
+            .filter(|e| matches!(e, WorkerEvent::SettingsTooLarge { .. }))
+            .collect();
+        assert_eq!(reports.len(), 1, "{reports:?}");
+        let WorkerEvent::SettingsTooLarge { bytes, limit } = reports[0] else {
+            unreachable!()
+        };
+        assert!(bytes > limit);
+        assert_eq!(limit, MAX_OUTGOING_PLAINTEXT);
     }
 
     #[test]

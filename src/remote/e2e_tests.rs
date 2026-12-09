@@ -190,6 +190,7 @@ impl FakeApp {
                     self.answer(handle, id, dev, command);
                 }
                 Ok(WorkerEvent::Status(status)) => eprintln!("[app] status {status:?}"),
+                Ok(event @ WorkerEvent::SettingsTooLarge { .. }) => eprintln!("[app] {event:?}"),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => panic!("worker thread ended"),
             }
@@ -279,13 +280,13 @@ fn phone_controls_the_worker_through_a_real_relay() {
             (
                 "7F3A".to_string(),
                 RemoteCommand::SetAction(ActionPatch::Arena(ArenaPatch {
-                    attempts: 7,
+                    attempts: 4,
                     claim_free: true,
                 })),
             ),
         ]
     );
-    assert_eq!((app.arena_attempts, app.arena_claim_free), (7, true));
+    assert_eq!((app.arena_attempts, app.arena_claim_free), (4, true));
 
     // "PC shut down": stop the worker and let a request in flight finish.
     first.stop();

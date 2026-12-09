@@ -36,7 +36,10 @@ pub fn write(name: &str, bytes: &[u8]) -> io::Result<()> {
     static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let write = WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let temporary = path.with_extension(format!("{}.{write}.tmp", std::process::id()));
-    std::fs::write(&temporary, bytes)?;
+    if let Err(error) = std::fs::write(&temporary, bytes) {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(error);
+    }
     let result = std::fs::rename(&temporary, path);
     if result.is_err() {
         let _ = std::fs::remove_file(temporary);

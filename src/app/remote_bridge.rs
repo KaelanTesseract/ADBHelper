@@ -94,6 +94,13 @@ impl PlayerApp {
         for event in events {
             match event {
                 WorkerEvent::Status(status) => self.remote_status = status,
+                WorkerEvent::SettingsTooLarge { bytes, limit } => {
+                    self.log(tr!(
+                        "remote-settings-too-large",
+                        bytes = bytes,
+                        limit = limit
+                    ));
+                }
                 WorkerEvent::Command { id, dev, command } => {
                     if let Some(result) = self.run_remote_command(&dev, command) {
                         self.send_remote(AppUpdate::Ack(ack(id, result)));
