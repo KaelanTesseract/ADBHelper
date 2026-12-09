@@ -453,6 +453,7 @@ app-dashboard-sweeps = SWEEPS
 app-dashboard-copy-export-path = Exportpfad kopieren
 app-dashboard-recovering = NEUSTART
 app-dashboard-running = LÄUFT
+app-dashboard-beta = Beta
 app-dashboard-selected-towers-selected = { $selected } Türme ausgewählt
 app-dashboard-up-to-dream-battle-limit-battles = Bis zu { $dream_battle_limit } Kämpfe pro Lauf
 app-dashboard-target-label = Ziel: { $label }

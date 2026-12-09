@@ -453,6 +453,7 @@ app-dashboard-sweeps = SWEEPS
 app-dashboard-copy-export-path = Copy export path
 app-dashboard-recovering = RECOVERING
 app-dashboard-running = RUNNING
+app-dashboard-beta = Beta
 app-dashboard-selected-towers-selected = { $selected } towers selected
 app-dashboard-up-to-dream-battle-limit-battles = Up to { $dream_battle_limit } battles per run
 app-dashboard-target-label = Target: { $label }

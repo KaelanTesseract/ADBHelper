@@ -555,6 +555,9 @@ impl PlayerApp {
                     .size(14.0)
                     .color(ColorTokens::TEXT_PRIMARY),
             );
+            if is_beta(action) {
+                status_badge(ui, tr!("app-dashboard-beta"), false);
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if settings_gear(
                     ui,
@@ -583,6 +586,11 @@ impl PlayerApp {
     }
 }
 
+/// Scanners that are not yet tested end to end carry a "Beta" badge on their card.
+fn is_beta(action: StageAction) -> bool {
+    matches!(action, StageAction::HeroScan | StageAction::GuildScan)
+}
+
 pub(super) fn progress_metric(ui: &mut egui::Ui, label: &str, value: &str) {
     ui.horizontal(|ui| {
         ui.label(
@@ -601,6 +609,14 @@ pub(super) fn progress_metric(ui: &mut egui::Ui, label: &str, value: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_untested_scanners_are_marked_beta() {
+        assert!(is_beta(StageAction::HeroScan));
+        assert!(is_beta(StageAction::GuildScan));
+        assert!(!is_beta(StageAction::Arena));
+        assert!(!is_beta(StageAction::Fishing));
+    }
 
     #[test]
     fn a_running_routine_shows_its_name_and_step() {
