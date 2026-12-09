@@ -339,7 +339,7 @@ impl PlayerApp {
                     .on_hover_text(path.display().to_string())
                     .clicked()
                 {
-                    ui.ctx().copy_text(path.display().to_string());
+                    let _ = crate::clipboard::copy_text(&path.display().to_string());
                 }
                 if let Some(name) = path.file_name() {
                     ui.small(name.to_string_lossy());

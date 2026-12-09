@@ -30,6 +30,8 @@ pub(super) struct RemoteUi {
     confirm_new_code: bool,
     /// Why starting or a new code failed, or why the worker stopped.
     error: Option<String>,
+    /// Outcome of the last "Copy link" click.
+    copy_result: Option<Result<(), String>>,
 }
 
 /// The link a phone opens: the page with the secret in the fragment.
@@ -217,12 +219,24 @@ impl PlayerApp {
                     }
                 }
                 if ui.button(tr!("remote-copy-link")).clicked() {
-                    context.copy_text(url.clone());
+                    self.remote_ui.copy_result = Some(crate::clipboard::copy_text(&url));
                 }
                 if ui.button(tr!("remote-new-code")).clicked() {
                     self.remote_ui.confirm_new_code = true;
                 }
             });
+            match &self.remote_ui.copy_result {
+                Some(Ok(())) => {
+                    ui.small(tr!("remote-link-copied"));
+                }
+                Some(Err(error)) => {
+                    ui.colored_label(
+                        ColorTokens::DANGER_HOVER,
+                        tr!("remote-link-copy-failed", error = error),
+                    );
+                }
+                None => {}
+            }
             if self.remote_ui.show_qr {
                 let texture = self
                     .remote_ui

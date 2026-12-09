@@ -6,6 +6,7 @@ mod afk_journey;
 mod app;
 mod assets;
 mod charts;
+mod clipboard;
 mod comp;
 mod comp_image;
 mod credentials;
@@ -72,8 +73,8 @@ fn main() -> ExitCode {
             "ADBHelper · AFK Journey",
             eframe::NativeOptions {
                 viewport: eframe::egui::ViewportBuilder::default()
-                    .with_inner_size([1120.0, 820.0])
-                    .with_min_inner_size([900.0, 650.0])
+                    .with_inner_size([1280.0, 800.0])
+                    .with_min_inner_size([1152.0, 720.0])
                     .with_resizable(true)
                     .with_icon(app_icon())
                     .with_decorations(false),
