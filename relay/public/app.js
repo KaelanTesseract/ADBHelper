@@ -4,6 +4,7 @@
 import { b64urlEncode, deriveKeys, open, seal, TO_PC, TO_PHONE } from "./crypto.js";
 import { pickLang, translator } from "./i18n.js";
 import {
+  awaitRefresh,
   checkAction,
   checkRoutine,
   readActionForm,
@@ -491,7 +492,8 @@ function handleSettings(msg) {
   if (!editing) {
     renderSettingsView();
   } else if (editing.refresh && !editing.saving) {
-    // After a confirmed save the form shows what the PC stored.
+    // After a confirmed save the form shows what the PC stored, once.
+    editing.refresh = false;
     openEditor(editing.target);
   } else {
     updateSettingsLocks();
@@ -631,6 +633,7 @@ function openEditor(target) {
     deleteButton,
     saving: false,
     refresh: false,
+    submittedAt: null,
     locked: null,
   };
   S.editing = editing;
@@ -638,6 +641,7 @@ function openEditor(target) {
   const submit = (command, after) => {
     if (editing.saving || editsLocked() || !canSend()) return;
     editing.saving = true;
+    editing.submittedAt = { s: S.settingsS, rev: S.settingsRev };
     editing.status.classList.remove("error");
     setText(status, t("saving"));
     updateSettingsLocks();
@@ -660,9 +664,11 @@ function openEditor(target) {
       renderSettingsView();
       return;
     }
+    const submittedAt = editing.submittedAt;
     openEditor(target);
     if (S.editing) {
-      S.editing.refresh = true;
+      // Wait for the PC's settings only if they have not come in yet.
+      S.editing.refresh = awaitRefresh(submittedAt, { s: S.settingsS, rev: S.settingsRev });
       setText(S.editing.status, t("ackOk"));
     }
   };

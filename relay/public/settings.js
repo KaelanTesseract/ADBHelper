@@ -439,6 +439,17 @@ export function checkRoutine(v, { custom }, t) {
   return errors.filter(Boolean).join(" ");
 }
 
+/**
+ * After an ok ack: should the form re-open once more on the next `settings`?
+ * Only while the PC's `settings` for this save has not arrived yet, that is
+ * no message newer than the one shown at submit (`at` = {s, rev}) came in.
+ * The worker usually publishes `settings` before the ack, so this is often
+ * false; a flag left armed would later wipe unrelated edits.
+ */
+export function awaitRefresh(at, now) {
+  return !!at && !!now && at.s === now.s && !(now.rev > at.rev);
+}
+
 /** Locks or unlocks every control of the form in `container` (busy, saving). */
 export function setFormDisabled(container, disabled) {
   const form = forms.get(container);

@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  awaitRefresh,
   checkAction,
   checkRoutine,
   readActionForm,
@@ -172,6 +173,11 @@ test("action form reads edits and rejects out-of-range numbers", () => {
   assert.notEqual(checkAction("arena", readActionForm(container, "arena"), t), "");
   number.value = "";
   assert.notEqual(checkAction("arena", readActionForm(container, "arena"), t), "");
+  number.value = "2.5";
+  assert.equal(
+    checkAction("arena", readActionForm(container, "arena"), t),
+    t("outOfRange", { field: t("dailyAttempts"), min: 1, max: 5 }),
+  );
 
   const stages = newContainer();
   renderActionForm(stages, "afk_stages", { ...ACTIONS.afk_stages, season: false }, t);
@@ -302,4 +308,15 @@ test("setFormDisabled locks every control of a form", () => {
   setFormDisabled(container, false);
   const [up] = byTag(container, "BUTTON").filter((b) => b.textContent === t("stepUp"));
   assert.equal(up.disabled, true, "re-enabling keeps first-step Up disabled");
+});
+
+test("refresh after an ok ack is armed only while the PC's settings are still due", () => {
+  const at = { s: "S1", rev: 4 };
+  // The worker sent `settings` (rev 5) before the ack: nothing left to wait for.
+  assert.equal(awaitRefresh(at, { s: "S1", rev: 5 }), false);
+  // Ack first, settings still due.
+  assert.equal(awaitRefresh(at, { s: "S1", rev: 4 }), true);
+  // A new ADBHelper session restarts rev: never wait across sessions.
+  assert.equal(awaitRefresh(at, { s: "S2", rev: 1 }), false);
+  assert.equal(awaitRefresh(null, { s: "S1", rev: 4 }), false);
 });
