@@ -225,6 +225,13 @@ impl WorkerState {
                 self.watch_pending = true;
             }
             RemoteCommand::LastDaily => self.last_daily_wanted = true,
+            // Task 5: the settings commands are answered and forwarded later.
+            RemoteCommand::GetSettings
+            | RemoteCommand::SetAction(_)
+            | RemoteCommand::SetDaily(_)
+            | RemoteCommand::SetRoutine { .. }
+            | RemoteCommand::DeleteRoutine(_)
+            | RemoteCommand::StartRoutine(_) => {}
             command @ (RemoteCommand::Start(_) | RemoteCommand::Stop) => {
                 self.emit(WorkerEvent::Command {
                     id: incoming.id,

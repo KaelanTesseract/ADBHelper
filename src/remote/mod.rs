@@ -16,6 +16,10 @@ pub mod relay;
 #[allow(dead_code)]
 pub mod worker;
 
+// used by the remote worker (next tasks)
+#[allow(dead_code)]
+pub mod settings_msg;
+
 pub mod secret_store;
 
 #[cfg(test)]

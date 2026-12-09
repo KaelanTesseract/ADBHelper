@@ -119,6 +119,13 @@ impl PlayerApp {
             RemoteCommand::Start(action) => Some(self.start_from_phone(dev, action)),
             RemoteCommand::Stop => Some(self.request_stop(StopSource::Phone { dev: dev.into() })),
             RemoteCommand::Watch | RemoteCommand::LastDaily => None,
+            // Task 6: the settings commands are applied here later.
+            RemoteCommand::GetSettings
+            | RemoteCommand::SetAction(_)
+            | RemoteCommand::SetDaily(_)
+            | RemoteCommand::SetRoutine { .. }
+            | RemoteCommand::DeleteRoutine(_)
+            | RemoteCommand::StartRoutine(_) => None,
         }
     }
 

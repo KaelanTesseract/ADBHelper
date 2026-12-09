@@ -9,6 +9,7 @@ use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 
 use crate::activity::ActivityView;
+use crate::remote::settings_msg::{ActionPatch, RoutineDto, SetRoutineBody};
 use crate::routine::Action;
 
 /// Largest plaintext the PC parses from the phone.
@@ -83,6 +84,16 @@ pub enum RemoteCommand {
     Start(RemoteAction),
     Stop,
     LastDaily,
+    GetSettings,
+    SetAction(ActionPatch),
+    SetDaily(RoutineDto),
+    SetRoutine {
+        id: Option<u32>,
+        name: String,
+        routine: RoutineDto,
+    },
+    DeleteRoutine(u32),
+    StartRoutine(u32),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -102,6 +113,8 @@ struct RawIncoming {
     ch: Option<String>,
     dev: Option<String>,
     a: Option<String>,
+    v: Option<serde_json::Value>,
+    rid: Option<u32>,
 }
 
 fn valid_dev(dev: &str) -> bool {
@@ -122,7 +135,16 @@ pub fn parse_incoming(plaintext: &[u8]) -> Option<Incoming> {
     if !valid_dev(&dev) {
         return None;
     }
-    let needs_id = matches!(raw.t.as_str(), "start" | "stop");
+    let needs_id = matches!(
+        raw.t.as_str(),
+        "start"
+            | "stop"
+            | "set_action"
+            | "set_daily"
+            | "set_routine"
+            | "delete_routine"
+            | "start_routine"
+    );
     let id = match raw.id {
         Some(text) => decode_id(&text)?,
         None if needs_id => return None,
@@ -133,6 +155,23 @@ pub fn parse_incoming(plaintext: &[u8]) -> Option<Incoming> {
         "start" => RemoteCommand::Start(RemoteAction::from_id(&raw.a?)?),
         "stop" => RemoteCommand::Stop,
         "last_daily" => RemoteCommand::LastDaily,
+        "get_settings" => RemoteCommand::GetSettings,
+        "set_action" => RemoteCommand::SetAction(ActionPatch::from_wire(&raw.a?, raw.v?)?),
+        "set_daily" => RemoteCommand::SetDaily(serde_json::from_value(raw.v?).ok()?),
+        "set_routine" => {
+            let body: SetRoutineBody = serde_json::from_value(raw.v?).ok()?;
+            RemoteCommand::SetRoutine {
+                id: body.id,
+                name: body.name,
+                routine: RoutineDto {
+                    steps: body.steps,
+                    emporium: body.emporium,
+                    diamond: body.diamond,
+                },
+            }
+        }
+        "delete_routine" => RemoteCommand::DeleteRoutine(raw.rid?),
+        "start_routine" => RemoteCommand::StartRoutine(raw.rid?),
         _ => return None,
     };
     Some(Incoming {
@@ -202,7 +241,7 @@ impl ReplayGuard {
         self.rotate_if_due(now);
         if matches!(
             incoming.command,
-            RemoteCommand::Watch | RemoteCommand::LastDaily
+            RemoteCommand::Watch | RemoteCommand::LastDaily | RemoteCommand::GetSettings
         ) {
             return true;
         }
@@ -624,5 +663,88 @@ mod tests {
         fit_state(&mut message, one_card + 40);
         let kept: Vec<u64> = message.activity.cards.iter().map(|c| c.order).collect();
         assert_eq!(kept, vec![1]);
+    }
+
+    fn settings_cmd(t: &str, extra: &str) -> Vec<u8> {
+        format!(
+            r#"{{"t":"{t}","id":"{}","ch":"x","dev":"7F3A"{extra}}}"#,
+            b64([2; 16])
+        )
+        .into_bytes()
+    }
+
+    const ROUTINE_V: &str = r#"{"name":"Mine","steps":["afk_rewards"],"emporium":{"diamonds":1,"pal_coins":2,"dream_fragments":3,"full_price_affinity":false},"diamond":{"purchases":1,"budget":50}}"#;
+
+    #[test]
+    fn settings_commands_parse() {
+        let get = parse_incoming(br#"{"t":"get_settings","dev":"0A0A"}"#).unwrap();
+        assert_eq!(get.command, RemoteCommand::GetSettings);
+        let action = parse_incoming(&settings_cmd(
+            "set_action",
+            r#","a":"arena","v":{"attempts":3,"claim_free":true}"#,
+        ))
+        .unwrap();
+        assert!(matches!(
+            action.command,
+            RemoteCommand::SetAction(ActionPatch::Arena(_))
+        ));
+        let routine = parse_incoming(&settings_cmd(
+            "set_routine",
+            &format!(r#","v":{ROUTINE_V}"#),
+        ))
+        .unwrap();
+        assert!(matches!(
+            routine.command,
+            RemoteCommand::SetRoutine { id: None, ref name, .. } if name == "Mine"
+        ));
+        let daily_v = ROUTINE_V.replace(r#""name":"Mine","#, "");
+        let daily =
+            parse_incoming(&settings_cmd("set_daily", &format!(r#","v":{daily_v}"#))).unwrap();
+        assert!(matches!(daily.command, RemoteCommand::SetDaily(_)));
+        let del = parse_incoming(&settings_cmd("delete_routine", r#","rid":4"#)).unwrap();
+        assert_eq!(del.command, RemoteCommand::DeleteRoutine(4));
+        let start = parse_incoming(&settings_cmd("start_routine", r#","rid":4"#)).unwrap();
+        assert_eq!(start.command, RemoteCommand::StartRoutine(4));
+    }
+
+    #[test]
+    fn settings_commands_reject_bad_input() {
+        let arena_v = r#","a":"arena","v":{"attempts":3,"claim_free":true}"#;
+        // missing field, unknown field, daily, missing v, missing rid
+        for extra in [
+            r#","a":"arena","v":{"attempts":3}"#,
+            r#","a":"arena","v":{"attempts":3,"claim_free":true,"x":1}"#,
+            r#","a":"daily","v":{"attempts":3,"claim_free":true}"#,
+            r#","a":"arena""#,
+        ] {
+            assert!(
+                parse_incoming(&settings_cmd("set_action", extra)).is_none(),
+                "{extra}"
+            );
+        }
+        assert!(parse_incoming(&settings_cmd("delete_routine", "")).is_none());
+        assert!(parse_incoming(&settings_cmd("set_routine", "")).is_none());
+        // id required for all but get_settings
+        let no_id = format!(r#"{{"t":"set_action","dev":"7F3A"{arena_v}}}"#);
+        assert!(parse_incoming(no_id.as_bytes()).is_none());
+    }
+
+    #[test]
+    fn set_commands_need_a_challenge() {
+        let t0 = Instant::now();
+        let mut g = ReplayGuard::new();
+        let raw = br#"{"t":"delete_routine","id":"AQEBAQEBAQEBAQEBAQEBAQ","dev":"7F3A","rid":1}"#;
+        let no_challenge = parse_incoming(raw).unwrap();
+        assert!(!g.accept(&no_challenge, t0));
+        let mut with = no_challenge;
+        with.challenge = Some(g.current().to_string());
+        assert!(g.accept(&with, t0));
+        assert!(!g.accept(&with, t0));
+        let set = parse_incoming(&settings_cmd(
+            "set_routine",
+            &format!(r#","v":{ROUTINE_V}"#),
+        ))
+        .unwrap();
+        assert!(!g.accept(&set, t0));
     }
 }
