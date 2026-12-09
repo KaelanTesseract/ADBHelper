@@ -1314,7 +1314,10 @@ fn stage_entry_point(
             | GameMode::GuildScan
             | GameMode::HeroDatabase
             | GameMode::HeroBoxScan
-            | GameMode::Fishing => return Err(tr!("afk-stages-this-is-not-an-afk-stages").into()),
+            | GameMode::Fishing
+            | GameMode::ForgeEquipment => {
+                return Err(tr!("afk-stages-this-is-not-an-afk-stages").into())
+            }
         }));
     }
     if let Some(button) = phantimal_challenge(screen)? {

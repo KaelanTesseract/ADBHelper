@@ -1,6 +1,7 @@
 //! Optional hero, equipment and shopping steps in the Daily routine.
 use crate::afk_journey::error::ActionError;
 use crate::afk_journey::text_match::ascii_key;
+mod forge;
 mod hall;
 pub mod hero_card;
 pub mod hero_db;
@@ -220,6 +221,7 @@ pub fn run(
         GameMode::CollectAffinity => hall::affinity(&driver, &mut progress, log)?,
         GameMode::LevelUpHeroes => hall::level_up(&driver, &mut progress, log)?,
         GameMode::EquipNewEquipment => hall::equipment(&driver, &mut progress, log)?,
+        GameMode::ForgeEquipment => forge::forge(&driver, &mut progress, log)?,
         GameMode::EssenceSwap => hall::swap(&driver, &mut progress, log)?,
         GameMode::Emporium => shop::purchase(&driver, &mut progress, settings, log)?,
         GameMode::SinglePull => shop::recruit(&driver, &mut progress, log)?,
@@ -254,8 +256,13 @@ fn an_unconfirmed_step_blocks_only_itself() {
 
 #[cfg(test)]
 fn captured(name: &str) -> Screen {
-    let root =
-        std::path::PathBuf::from(std::env::var_os("ADBHELPER_TEST_PROGRESSION_CAPTURES").unwrap());
+    captured_in("ADBHELPER_TEST_PROGRESSION_CAPTURES", name)
+}
+
+/// Loads `name.png` from the private capture folder that `variable` names.
+#[cfg(test)]
+fn captured_in(variable: &str, name: &str) -> Screen {
+    let root = std::path::PathBuf::from(std::env::var_os(variable).unwrap());
     let bytes = std::fs::read(root.join(format!("{name}.png"))).unwrap();
     Screen::decode(&bytes).unwrap()
 }

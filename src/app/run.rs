@@ -456,6 +456,7 @@ pub(super) fn run_step(
                 StageAction::CollectAffinity
                 | StageAction::LevelUpHeroes
                 | StageAction::EquipNewEquipment
+                | StageAction::ForgeEquipment
                 | StageAction::Emporium
                 | StageAction::SinglePull
                 | StageAction::EssenceSwap => progression::run(

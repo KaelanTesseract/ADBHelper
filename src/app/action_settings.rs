@@ -198,6 +198,9 @@ impl PlayerApp {
                                     "app-action-settings-uses-available-fishing-spots-on-the"
                                 ));
                                     }
+                                    StageAction::ForgeEquipment => {
+                                        ui.label(tr!("app-action-settings-forges-every-class"));
+                                    }
                                     StageAction::HeroScan => {
                                         ui.label(tr!(
                                     "app-action-settings-import-the-completed-json-backup-in"

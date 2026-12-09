@@ -227,6 +227,8 @@ impl PlayerApp {
                             ui.add_space(SpaceTokens::MD);
                             self.show_battle_card(ui, StageAction::SupremeArena, tr!("app-dashboard-play-daily-supreme-arena-battles"));
                             ui.add_space(SpaceTokens::MD);
+                            self.show_battle_card(ui, StageAction::ForgeEquipment, tr!("app-dashboard-forge-and-recycle-equipment"));
+                            ui.add_space(SpaceTokens::MD);
                             self.show_battle_card(ui, StageAction::HeroScan, tr!("app-dashboard-export-your-hero-roster-for-afkj"));
                             ui.add_space(SpaceTokens::MD);
                             self.show_battle_card(ui, StageAction::GuildScan, tr!("app-dashboard-export-guild-activity-and-rankings"));

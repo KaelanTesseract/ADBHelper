@@ -630,7 +630,7 @@ pub(super) fn level_up(
     Ok(())
 }
 
-const CLASSES: [(&str, Point); 6] = [
+pub(super) const CLASSES: [(&str, Point); 6] = [
     ("support", (272, 980)),
     ("mage", (297, 1190)),
     ("warrior", (323, 1400)),
@@ -639,7 +639,7 @@ const CLASSES: [(&str, Point); 6] = [
     ("tank", (756, 1408)),
 ];
 
-fn equipment_class_button(screen: &Screen, class: &str, (x, y): Point) -> Option<Point> {
+pub(super) fn equipment_class_button(screen: &Screen, class: &str, (x, y): Point) -> Option<Point> {
     screen
         .template(
             &format!("equipment/{class}.png"),
@@ -651,7 +651,7 @@ fn equipment_class_button(screen: &Screen, class: &str, (x, y): Point) -> Option
         .flatten()
 }
 
-fn equipment_overview(screen: &Screen) -> bool {
+pub(super) fn equipment_overview(screen: &Screen) -> bool {
     let icons = CLASSES
         .iter()
         .filter(|(class, center)| equipment_class_button(screen, class, *center).is_some())
@@ -665,7 +665,7 @@ fn equipment_overview(screen: &Screen) -> bool {
                 .is_some())
 }
 
-fn equipment_class(screen: &Screen, class: &str) -> bool {
+pub(super) fn equipment_class(screen: &Screen, class: &str) -> bool {
     let class_heading = format!("{class}equipment");
     if screen
         .line(105..650, 1130..1280, |value| {
@@ -706,11 +706,11 @@ fn equipment_exhausted(screen: &Screen) -> bool {
         .is_some()
 }
 
-pub(super) fn equipment(
+/// Opens the Equipment overview with its six class icons from anywhere.
+pub(super) fn open_equipment(
     driver: &Driver<'_>,
-    progress: &mut Progress<'_>,
     log: &mut impl FnMut(String),
-) -> Result<(), ActionError> {
+) -> Result<Screen, ActionError> {
     let hall = open_hall(driver, log)?;
     let entry = hall
         .template("resonating_hall/equipment.png", 670..1070, 1530..1765, 0.84)?
@@ -733,6 +733,15 @@ pub(super) fn equipment(
     if !equipment_overview(&screen) {
         return Err(tr!("hall-could-not-verify-the-equipment-overview").into());
     }
+    Ok(screen)
+}
+
+pub(super) fn equipment(
+    driver: &Driver<'_>,
+    progress: &mut Progress<'_>,
+    log: &mut impl FnMut(String),
+) -> Result<(), ActionError> {
+    let mut screen = open_equipment(driver, log)?;
     progress.entered();
     for (class, center) in CLASSES {
         let point = equipment_class_button(&screen, class, center)

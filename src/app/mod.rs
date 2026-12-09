@@ -200,6 +200,7 @@ impl RunSettings {
             StageAction::HeroDatabase => Some(GameMode::HeroDatabase),
             StageAction::HeroBoxScan => Some(GameMode::HeroBoxScan),
             StageAction::Fishing => Some(GameMode::Fishing),
+            StageAction::ForgeEquipment => Some(GameMode::ForgeEquipment),
             StageAction::AfkRewards => Some(GameMode::AfkRewards),
             StageAction::FreeHourglasses => Some(GameMode::FreeHourglasses),
             StageAction::DiamondHourglasses => Some(GameMode::DiamondHourglasses),

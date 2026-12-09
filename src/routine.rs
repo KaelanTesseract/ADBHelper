@@ -33,6 +33,7 @@ pub enum Action {
     HeroDatabase,
     HeroBoxScan,
     Fishing,
+    ForgeEquipment,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -120,6 +121,7 @@ impl Action {
             Self::Fishing => 26,
             Self::HeroDatabase => 27,
             Self::HeroBoxScan => 28,
+            Self::ForgeEquipment => 29,
         }
     }
 
@@ -148,6 +150,7 @@ impl Action {
             Self::HeroDatabase => GameMode::HeroDatabase.label(),
             Self::HeroBoxScan => GameMode::HeroBoxScan.label(),
             Self::Fishing => GameMode::Fishing.label(),
+            Self::ForgeEquipment => GameMode::ForgeEquipment.label(),
             Self::Daily => "Daily",
             Self::AfkRewards => tr!("routine-afk-rewards-2-claims"),
             Self::FreeHourglasses => tr!("routine-free-hourglasses-up-to-3"),
@@ -350,6 +353,7 @@ mod tests {
             Action::HeroDatabase,
             Action::HeroBoxScan,
             Action::Fishing,
+            Action::ForgeEquipment,
         ] {
             assert!(!custom_routine_allows(action), "{action:?}");
         }
