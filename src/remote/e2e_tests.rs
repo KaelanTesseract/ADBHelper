@@ -6,7 +6,8 @@
 //! `ADBHELPER_E2E_DIR`:
 //!
 //! - `secret` (app): the pairing secret, as in the QR code
-//! - `phase1.done` (phone): watch, last Daily, start, stop and activity checked
+//! - `phase1.done` (phone): watch, last Daily, start, stop, activity, `get_settings`
+//!   and `set_action` checked
 //! - `worker.stopped` (app): the first worker is gone ("PC shut down")
 //! - `stale.sent` (phone): commands sent while no worker runs
 //! - `done` (phone): the restarted worker dropped them and took fresh ones
@@ -29,6 +30,9 @@ use super::protocol::{
     RemoteCommand, StateMessage, StepResult, PROTO,
 };
 use super::relay::HttpRelay;
+use super::settings_msg::{
+    ActionPatch, ArenaPatch, DiamondDto, EmporiumDto, RoutineDto, SettingsMessage,
+};
 use super::worker::{AppUpdate, RemoteHandle, WorkerEvent};
 use crate::activity::{activity_view, ActivityEvent, BattleOutcome, GameMode, RunActivity};
 
@@ -39,6 +43,10 @@ struct FakeApp {
     busy: Option<RemoteAction>,
     activity: RunActivity,
     commands: Vec<(String, RemoteCommand)>,
+    /// Arena settings the phone can change with `set_action`.
+    arena_attempts: u32,
+    arena_claim_free: bool,
+    rev: u64,
 }
 
 impl FakeApp {
@@ -47,8 +55,12 @@ impl FakeApp {
             busy: None,
             activity: RunActivity::default(),
             commands: Vec::new(),
+            arena_attempts: 5,
+            arena_claim_free: false,
+            rev: 1,
         };
         let _ = handle.updates.send(AppUpdate::State(app.state()));
+        let _ = handle.updates.send(AppUpdate::Settings(app.settings()));
         let _ = handle.updates.send(AppUpdate::LastDaily(last_daily()));
         app
     }
@@ -81,6 +93,43 @@ impl FakeApp {
         }
     }
 
+    fn settings(&self) -> SettingsMessage {
+        let mut actions = serde_json::Map::new();
+        actions.insert(
+            "arena".into(),
+            serde_json::json!({
+                "attempts": self.arena_attempts,
+                "claim_free": self.arena_claim_free,
+            }),
+        );
+        SettingsMessage {
+            t: "settings".into(),
+            s: String::new(),
+            q: 0,
+            time: 0,
+            ver: String::new(),
+            proto: PROTO,
+            rev: self.rev,
+            busy: self.busy.is_some(),
+            actions,
+            daily: RoutineDto {
+                steps: Vec::new(),
+                emporium: EmporiumDto {
+                    diamonds: 0,
+                    pal_coins: 0,
+                    dream_fragments: 0,
+                    full_price_affinity: false,
+                },
+                diamond: DiamondDto {
+                    purchases: 1,
+                    budget: 0,
+                },
+            },
+            routines: Vec::new(),
+            catalog: Vec::new(),
+        }
+    }
+
     fn answer(&mut self, handle: &RemoteHandle, id: [u8; 16], dev: String, cmd: RemoteCommand) {
         eprintln!("[app] command from {dev}: {cmd:?}");
         self.commands.push((dev.clone(), cmd.clone()));
@@ -106,6 +155,14 @@ impl FakeApp {
                 Ok(())
             }
             RemoteCommand::Stop => Err("Nothing is running.".to_string()),
+            RemoteCommand::SetAction(ActionPatch::Arena(arena)) if self.busy.is_none() => {
+                self.arena_attempts = arena.attempts;
+                self.arena_claim_free = arena.claim_free;
+                self.rev += 1;
+                let _ = handle.updates.send(AppUpdate::Settings(self.settings()));
+                Ok(())
+            }
+            RemoteCommand::SetAction(_) => Err("Not supported by the test app.".to_string()),
             _ => return,
         };
         let (ok, msg) = match result {
@@ -219,8 +276,16 @@ fn phone_controls_the_worker_through_a_real_relay() {
                 RemoteCommand::Start(RemoteAction::Arena)
             ),
             ("7F3A".to_string(), RemoteCommand::Stop),
+            (
+                "7F3A".to_string(),
+                RemoteCommand::SetAction(ActionPatch::Arena(ArenaPatch {
+                    attempts: 7,
+                    claim_free: true,
+                })),
+            ),
         ]
     );
+    assert_eq!((app.arena_attempts, app.arena_claim_free), (7, true));
 
     // "PC shut down": stop the worker and let a request in flight finish.
     first.stop();

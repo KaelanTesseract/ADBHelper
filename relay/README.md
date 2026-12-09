@@ -18,6 +18,15 @@ Do these steps in order. Nothing is uploaded until you say so.
 8. Open the page address with `api.php` at the end: it must show `{"error":"method"}` (this means the relay is running).
 9. In ADBHelper, switch remote control on, scan the QR code with your phone, and check that the phone shows the PC state.
 
+## Settings messages
+
+The relay only carries sealed blobs, so settings need no relay change: `api.php` and the database are unchanged for this feature. The new message type and commands live inside the encrypted payload (see `src/remote/settings_msg.rs` and `src/remote/protocol.rs`).
+
+- PC to phone: `settings` (like `state` and `last_daily`, it carries `s`, `q`, `time`, `ver`, `proto`). Fields: `rev` (counter, bumped on each settings change), `busy`, `actions` (fields per start-able action id), `daily`, `routines` and `catalog`. It is published while a phone watches and when a newer `rev` arrives, and on request. It carries no acks; those ride on the next `state`.
+- Phone to PC commands: `get_settings` (asks for a `settings` message), `set_action` (`a` = action id, `v` = its complete new settings), `set_daily` (`v` = the whole routine), `set_routine` (a custom routine, with its `rid`), `delete_routine` (`rid`) and `start_routine` (`rid`). All of them except `get_settings` need the usual `id`, `ch` and `dev` and are answered with an ack. The PC checks ranges, busy state and the battle-step rule when it applies the change.
+
+Phone files to upload for this feature (by FTPS, only after approval): `relay/public/app.js`, `settings.js`, `app.css`, `i18n.js` and `index.php` to `/adbhelper/remote/`.
+
 ## Admin page
 
 `https://dennis-guse.de/adbhelper/remote/admin.php`: an on/off switch for the relay and usage numbers. Password only, no JavaScript, not indexed.
@@ -69,4 +78,4 @@ cargo test e2e -- --ignored --nocapture
 node relay/tests/e2e_phone.mjs
 ```
 
-It covers watch, state, the activity view, last Daily, start and stop with acks, a replayed command, and a PC restart with commands still in the relay (they are dropped: the new session has new challenges). Afterwards delete `config.php` and empty the tables.
+It covers watch, state, the activity view, last Daily, `get_settings` and `set_action` (arena attempts) with their acks and the next `settings` message, start and stop with acks, a replayed command, and a PC restart with commands still in the relay (they are dropped: the new session has new challenges). Afterwards delete `config.php` and empty the tables.

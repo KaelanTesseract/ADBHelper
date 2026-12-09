@@ -134,6 +134,8 @@ Start **Fishing** anywhere in the game world, also in your Homestead. ADBHelper 
 | **Daily gear** | Included actions, execution order, and diamond-hourglass limits. |
 | **Settings page** | Device connection, ADB path, interface language, log files, hero database, app updates, and remote control. |
 
+**Custom routines:** the **My routines** card on the PC lets you build your own routines next to Daily, with the same step list, order and diamond-hourglass limits. Only non-battle steps are allowed, and you can keep up to 10 routines. Start them from the PC or, with remote control on, from your phone.
+
 English is the default interface language. Select **Settings → Language → Deutsch** for German. Action settings, the language choice and the Daily routine are saved between launches. Action controls are read-only while a run is active.
 
 ### Add a language
@@ -146,7 +148,8 @@ Optional and **off by default**: while it is off, ADBHelper opens no connection 
 
 - **Pair:** switch on **Settings → Remote control**, then scan the QR code with your phone or open the copied link on it. Bookmark the page or add it to your home screen to open it again later.
 - **On the phone:** see the device, the running action, Daily progress and the same Activity panel as on the PC (current or last game mode and the counters per mode); start Daily, AFK Stages, Season Legend Trial, Union Campaign, Dura's Trials, Arena, Supreme Arena or Dream Realm; stop the run; view the last Daily result.
-- **PC only:** Hero Scan, Guild Manager Scan, Fishing, settings, the Daily routine editor, device connection and updates.
+- **Settings from the phone:** change the settings of the start-able actions, the Daily routine and your custom routines, and start custom routines. Changes are applied on the PC only while no run is active and are checked against the same limits as on the PC.
+- **PC only:** Hero Scan, Guild Manager Scan, Fishing, general settings, device connection and updates.
 - **Privacy:** messages pass through a small relay on dennis-guse.de and are end-to-end encrypted; the key is created on your PC and never sent to the server, and the relay stops serving every message after 5 minutes and permanently deletes it on the next request to the relay. The relay also counts how many devices use it: a separate, daily salted key is used only for a few minutes and deleted at the latest on the next request to the relay; the hourly numbers are kept 14 days, then also deleted on the next request. The relay and the phone page set no cookies (only the admin login page sets a session cookie). Details (German): [relay/PRIVACY.de.md](relay/PRIVACY.de.md).
 - **Keep the link private:** the bookmark URL contains the key to your PC. Do not sync it to shared browsers or other people's devices (bookmark sync in Chrome or iCloud copies it), and do not share screenshots of the QR code. If a phone is lost or the link was shared, choose **Generate new code**; all paired phones are disconnected.
 

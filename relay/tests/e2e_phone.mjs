@@ -47,6 +47,7 @@ class Phone {
     this.state = null;
     this.lastDaily = null;
     this.acks = []; // every ack seen, in order
+    this.settings = null; // latest settings message
     this.lastWatch = 0;
   }
 
@@ -77,7 +78,7 @@ class Phone {
   }
 
   handle(msg) {
-    if (msg.t !== "state" && msg.t !== "last_daily") return;
+    if (msg.t !== "state" && msg.t !== "last_daily" && msg.t !== "settings") return;
     if (msg.s !== this.session) {
       this.session = msg.s;
       this.lastQ = -1;
@@ -86,6 +87,10 @@ class Phone {
     this.lastQ = msg.q;
     if (msg.t === "last_daily") {
       this.lastDaily = msg;
+      return;
+    }
+    if (msg.t === "settings") {
+      this.settings = msg;
       return;
     }
     this.state = msg;
@@ -176,6 +181,24 @@ async function main() {
   assert.equal(phone.acks.filter((a) => a.id === start.id).length, 1, "replayed start was dropped");
   log("stop acked, state idle, replayed start dropped");
   log("activity after stop:", JSON.stringify(finished));
+
+  // Settings: the first watch published them; get_settings asks for them again.
+  const first_settings = await phone.until("settings", () => phone.settings);
+  assert.equal(first_settings.actions.arena.attempts, 5);
+  const before = phone.settings;
+  phone.settings = null;
+  await phone.put({ t: "get_settings", dev: DEV });
+  const again = await phone.until("settings after get_settings", () => phone.settings);
+  assert.equal(again.rev, before.rev, "get_settings republishes the same revision");
+  assert.equal(again.actions.arena.attempts, 5);
+  log("get_settings ok, rev", again.rev);
+
+  const set = await phone.command("set_action", { a: "arena", v: { attempts: 7, claim_free: true } });
+  assert.equal(set.ack.ok, true, `set_action ack: ${set.ack.msg}`);
+  const changed = await phone.until("new settings", () => phone.settings && phone.settings.rev > again.rev && phone.settings);
+  assert.equal(changed.actions.arena.attempts, 7);
+  assert.equal(changed.actions.arena.claim_free, true);
+  log("set_action arena acked, settings rev", changed.rev);
 
   const oldSession = phone.state.s;
   const oldCh = phone.state.ch;
