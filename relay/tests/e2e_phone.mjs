@@ -183,8 +183,8 @@ async function main() {
   log("activity after stop:", JSON.stringify(finished));
 
   // Settings: the first watch published them; get_settings asks for them again.
-  const first_settings = await phone.until("settings", () => phone.settings);
-  assert.equal(first_settings.actions.arena.attempts, 5);
+  const firstSettings = await phone.until("settings", () => phone.settings);
+  assert.equal(firstSettings.actions.arena.attempts, 5);
   const before = phone.settings;
   phone.settings = null;
   await phone.put({ t: "get_settings", dev: DEV });
