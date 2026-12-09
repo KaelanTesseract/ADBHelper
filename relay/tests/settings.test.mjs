@@ -7,6 +7,7 @@ import {
   awaitRefresh,
   checkAction,
   checkRoutine,
+  onFormEdit,
   readActionForm,
   readRoutineForm,
   renderActionForm,
@@ -319,4 +320,37 @@ test("refresh after an ok ack is armed only while the PC's settings are still du
   // A new ADBHelper session restarts rev: never wait across sessions.
   assert.equal(awaitRefresh(at, { s: "S2", rev: 1 }), false);
   assert.equal(awaitRefresh(null, { s: "S1", rev: 4 }), false);
+});
+
+test("every user edit of a form is reported, so a pending refresh can be dropped", () => {
+  const action = newContainer();
+  renderActionForm(action, "supreme_arena", ACTIONS.supreme_arena, t);
+  let edits = 0;
+  onFormEdit(action, () => (edits += 1));
+  const [attempts] = byTag(action, "INPUT");
+  attempts.value = "3";
+  attempts.fire("input");
+  byTag(action, "SELECT")[0].fire("change");
+  assert.equal(edits, 2);
+
+  const form = newContainer();
+  renderRoutineForm(form, { ...routine(1, "A"), steps: ["mail", "emporium"] }, CATALOG, { custom: true }, t);
+  let routineEdits = 0;
+  onFormEdit(form, () => (routineEdits += 1));
+  const name = byTag(form, "INPUT").find((i) => i.type === "text");
+  name.fire("input");
+  const checkbox = byTag(form, "INPUT").find((i) => i.type === "checkbox");
+  checkbox.fire("change");
+  byTag(form, "BUTTON").find((b) => b.textContent === t("stepDown")).fire("click");
+  byTag(form, "BUTTON").find((b) => b.textContent === t("stepRemove")).fire("click");
+  const [add] = byTag(form, "SELECT");
+  add.value = "hero_essences";
+  add.fire("change");
+  assert.equal(routineEdits, 5);
+
+  // Rendering alone is no edit; a re-rendered form starts without listeners.
+  renderRoutineForm(form, routine(1, "A"), CATALOG, { custom: true }, t);
+  assert.equal(routineEdits, 5);
+  byTag(form, "INPUT").find((i) => i.type === "text").fire("input");
+  assert.equal(routineEdits, 5);
 });

@@ -37,6 +37,29 @@ const DEFAULT_DIAMOND = { purchases: 1, budget: 50 };
 // Field references of each rendered form, keyed by its container.
 const forms = new WeakMap();
 
+/** Every user edit of a form (typing, toggling, picking, moving a step) calls its listeners. */
+function watchEdits(form) {
+  form.editListeners = [];
+  form.edited = () => {
+    for (const fn of form.editListeners) fn();
+  };
+  for (const control of form.controls) {
+    control.addEventListener("input", form.edited);
+    control.addEventListener("change", form.edited);
+  }
+  return form;
+}
+
+/**
+ * Calls `fn` on every user edit of the form in `container` (until it is
+ * rendered again). app.js uses it to drop a pending refresh, so a refresh
+ * never overwrites edits the user made after a save.
+ */
+export function onFormEdit(container, fn) {
+  const form = forms.get(container);
+  if (form) form.editListeners.push(fn);
+}
+
 const isObj = (value) => !!value && typeof value === "object" && !Array.isArray(value);
 const isStr = (value) => typeof value === "string";
 
@@ -208,7 +231,7 @@ export function renderActionForm(container, actionId, values, t) {
     };
   }
 
-  forms.set(container, { kind: "action", actionId, fields, controls, locked: false });
+  forms.set(container, watchEdits({ kind: "action", actionId, fields, controls, locked: false }));
   container.replaceChildren(body);
 }
 
@@ -348,6 +371,7 @@ export function renderRoutineForm(container, routine, catalog, { custom }, t) {
         const [step] = form.steps.splice(index, 1);
         form.steps.splice(to, 0, step);
         form.redraw();
+        form.edited();
       };
       const up = button(doc, t("stepUp"), "small", move(index - 1));
       up.disabled = form.locked || index === 0;
@@ -356,6 +380,7 @@ export function renderRoutineForm(container, routine, catalog, { custom }, t) {
       const remove = button(doc, t("stepRemove"), "small", () => {
         form.steps.splice(index, 1);
         form.redraw();
+        form.edited();
       });
       remove.disabled = form.locked;
       row.appendChild(up);
@@ -391,10 +416,11 @@ export function renderRoutineForm(container, routine, catalog, { custom }, t) {
     const id = select.value;
     if (id && !form.steps.includes(id) && entries.some((c) => c.id === id)) form.steps.push(id);
     form.redraw();
+    form.edited();
   });
 
   form.redraw();
-  forms.set(container, form);
+  forms.set(container, watchEdits(form));
   container.replaceChildren(body);
 }
 

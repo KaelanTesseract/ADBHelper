@@ -7,6 +7,7 @@ import {
   awaitRefresh,
   checkAction,
   checkRoutine,
+  onFormEdit,
   readActionForm,
   readRoutineForm,
   renderActionForm,
@@ -637,6 +638,12 @@ function openEditor(target) {
     locked: null,
   };
   S.editing = editing;
+  // A pending refresh (spec: "refreshes from the next settings message") must
+  // never overwrite edits made after the save; the PC sends no new `settings`
+  // for a save that changed nothing, so the flag could otherwise stay armed.
+  onFormEdit(form, () => {
+    editing.refresh = false;
+  });
 
   const submit = (command, after) => {
     if (editing.saving || editsLocked() || !canSend()) return;
