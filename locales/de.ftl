@@ -459,6 +459,20 @@ app-dashboard-target-label = Ziel: { $label }
 app-dashboard-stop-requested-for-label = Stop für { $label } angefordert.
 app-dashboard-step-index-steps-label = Schritt { $index }/{ $steps } · { $label }
 app-dashboard-steps-steps-your-daily-routine = { $steps } Schritte · Deine tägliche Routine
+app-dashboard-my-routines = Meine Routinen
+app-dashboard-no-custom-routines = Noch keine Routinen. Lege eine mit Belohnungs-, Helden- und Shop-Schritten an.
+app-dashboard-custom-routine-steps = { $steps } Schritte
+app-dashboard-new-routine = Neue Routine
+app-dashboard-routine-step = { $name } · Schritt { $index }/{ $steps }
+app-custom-routine-default-name = Routine { $number }
+app-custom-routine-editor-title = Eigene Routine
+app-custom-routine-name = Name
+app-custom-routine-no-battles = Kämpfe können nicht Teil einer eigenen Routine sein; sie bleiben in der Daily-Routine.
+app-custom-routine-could-not-be-saved = Die Routine konnte nicht gespeichert oder geladen werden: { $error }
+app-custom-routine-delete-routine = Routine löschen
+app-custom-routine-delete-confirm = Diese Routine endgültig löschen?
+app-custom-routine-delete = Löschen
+app-custom-routine-keep = Behalten
 
 ## app
 
@@ -485,6 +499,7 @@ app-connected-serial = VERBUNDEN · { $serial }
 
 app-run-select-a-connected-device-first = Bitte zuerst ein verbundenes Gerät auswählen.
 app-run-add-at-least-one-step-in = Füge in den Daily-Einstellungen mindestens einen Schritt hinzu.
+app-run-add-at-least-one-step-routine = Füge dieser Routine mindestens einen Schritt hinzu.
 app-run-connect-a-device-in-settings-first = Bitte zuerst unter Einstellungen ein Gerät verbinden.
 app-run-label-failed-error = { $label } fehlgeschlagen: { $error }
 app-run-select-stages-or-towers-for-label = Wähle Stufen oder Türme für { $label } in den Einstellungen.

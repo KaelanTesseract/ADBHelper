@@ -9,13 +9,6 @@ mod charts;
 mod comp;
 mod comp_image;
 mod credentials;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "used by the custom routine editor in a later task"
-    )
-)]
 mod custom_routine;
 pub mod design_system;
 mod hero_box_image;

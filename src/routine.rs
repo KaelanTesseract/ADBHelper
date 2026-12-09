@@ -315,13 +315,6 @@ impl Routine {
 
 /// Whether an action may be a step of a custom routine: only the rewards,
 /// heroes and shop actions, never battles or the scan/utility modes.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "used by the custom routine editor in a later task"
-    )
-)]
 pub fn custom_routine_allows(action: Action) -> bool {
     [
         DailyCategory::Rewards,

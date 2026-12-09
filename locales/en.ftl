@@ -459,6 +459,20 @@ app-dashboard-target-label = Target: { $label }
 app-dashboard-stop-requested-for-label = Stop requested for { $label }.
 app-dashboard-step-index-steps-label = Step { $index }/{ $steps } · { $label }
 app-dashboard-steps-steps-your-daily-routine = { $steps } steps · Your daily routine
+app-dashboard-my-routines = My routines
+app-dashboard-no-custom-routines = No routines yet. Create one with reward, hero and shop steps.
+app-dashboard-custom-routine-steps = { $steps } steps
+app-dashboard-new-routine = New routine
+app-dashboard-routine-step = { $name } · step { $index }/{ $steps }
+app-custom-routine-default-name = Routine { $number }
+app-custom-routine-editor-title = Custom routine
+app-custom-routine-name = Name
+app-custom-routine-no-battles = Battles cannot be part of a custom routine; they stay in the Daily.
+app-custom-routine-could-not-be-saved = The routine could not be saved or loaded: { $error }
+app-custom-routine-delete-routine = Delete routine
+app-custom-routine-delete-confirm = Delete this routine for good?
+app-custom-routine-delete = Delete
+app-custom-routine-keep = Keep
 
 ## app
 
@@ -485,6 +499,7 @@ app-connected-serial = CONNECTED · { $serial }
 
 app-run-select-a-connected-device-first = Select a connected device first.
 app-run-add-at-least-one-step-in = Add at least one step in the Daily settings.
+app-run-add-at-least-one-step-routine = Add at least one step to this routine.
 app-run-connect-a-device-in-settings-first = Connect a device in Settings first.
 app-run-label-failed-error = { $label } failed: { $error }
 app-run-select-stages-or-towers-for-label = Select stages or towers for { $label } in its settings.

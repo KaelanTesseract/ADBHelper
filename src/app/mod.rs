@@ -36,6 +36,7 @@ use crate::afk_journey::legend_trial::TowerSelection;
 use crate::afk_journey::menu_rewards;
 use crate::afk_journey::progression;
 use crate::afk_journey::progression::scanner;
+use crate::custom_routine::{self, CustomRoutines};
 use crate::design_system::{
     self, card, primary_button, status_badge, ColorTokens, GeometryTokens, SizeTokens, SpaceTokens,
     TypeTokens,
@@ -225,6 +226,14 @@ pub struct PlayerApp {
     daily_category: DailyCategory,
     daily_settings_error: Option<String>,
     daily_step: Option<usize>,
+    custom_routines: CustomRoutines,
+    /// Why `custom-routines.json` could not be loaded or saved.
+    custom_routines_error: Option<String>,
+    custom_editor: Option<daily_editor::CustomEditor>,
+    /// The custom routine being run; its run uses `StageAction::Daily`.
+    running_routine: Option<u32>,
+    /// The last start or run error of a custom routine, shown on its row.
+    custom_error: Option<(u32, String)>,
     adb_path: String,
     /// The ADB path the user applied in Settings; `None` finds ADB itself.
     adb_path_applied: Option<String>,
@@ -308,6 +317,10 @@ impl PlayerApp {
             Ok(routine) => (routine, None),
             Err(error) => (Routine::default(), Some(error)),
         };
+        let (custom_routines, custom_routines_error) = match CustomRoutines::load() {
+            Ok(routines) => (routines, None),
+            Err(error) => (CustomRoutines::default(), Some(error)),
+        };
         let (dream_battle_limit, dream_battle_limit_error) = match dream_realm::load_battle_limit()
         {
             Ok(limit) => (limit, None),
@@ -344,6 +357,11 @@ impl PlayerApp {
             daily_category: DailyCategory::Rewards,
             daily_settings_error,
             daily_step: None,
+            custom_routines,
+            custom_routines_error,
+            custom_editor: None,
+            running_routine: None,
+            custom_error: None,
             adb_path: std::env::var("ADB_PATH")
                 .or_else(|_| std::env::var("ADBUTILS_ADB_PATH"))
                 .unwrap_or_else(|_| adb::suggested_adb_path()),
@@ -474,6 +492,11 @@ impl PlayerApp {
             daily_category: DailyCategory::Rewards,
             daily_settings_error: None,
             daily_step: None,
+            custom_routines: CustomRoutines::default(),
+            custom_routines_error: None,
+            custom_editor: None,
+            running_routine: None,
+            custom_error: None,
             adb_path: String::new(),
             adb_path_applied: None,
             saved_settings: saved_settings::SavedSettings::default(),
@@ -650,7 +673,10 @@ impl PlayerApp {
                     self.recovery_notice = None;
                     self.daily_step = None;
                     self.log(crate::timing::summary());
-                    self.action_error = error.map(|error| (action, error))
+                    match self.running_routine {
+                        Some(id) => self.custom_error = error.map(|error| (id, error)),
+                        None => self.action_error = error.map(|error| (action, error)),
+                    }
                 }
                 Event::UpdateChecked(result) => {
                     self.update_checking = false;
@@ -713,6 +739,7 @@ impl PlayerApp {
                         self.activity.finish(Instant::now());
                         self.stage_cancel = None;
                         self.active_action = None;
+                        self.running_routine = None;
                     }
                 }
             }
@@ -946,6 +973,7 @@ impl eframe::App for PlayerApp {
             self.show_update_dialog(ui.ctx());
         } else {
             self.show_action_settings_dialog(ui.ctx());
+            self.show_custom_editor(ui.ctx());
         }
         self.show_fishing_warning(ui.ctx());
         self.show_old_copy_notice(ui.ctx());

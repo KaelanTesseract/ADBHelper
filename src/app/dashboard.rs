@@ -28,6 +28,8 @@ impl PlayerApp {
                         .show(ui, |ui| {
                             self.show_daily_card(ui);
                             ui.add_space(SpaceTokens::MD);
+                            self.show_custom_routines_card(ui);
+                            ui.add_space(SpaceTokens::MD);
                             let active = self.active_action == Some(StageAction::AfkStages)
                                 && self.stage_cancel.is_some();
                             design_system::state_card(ui, active, |ui| {
@@ -358,7 +360,9 @@ impl PlayerApp {
     }
 
     pub(super) fn show_daily_card(&mut self, ui: &mut egui::Ui) {
-        let active = self.active_action == Some(StageAction::Daily) && self.stage_cancel.is_some();
+        let active = self.active_action == Some(StageAction::Daily)
+            && self.running_routine.is_none()
+            && self.stage_cancel.is_some();
         design_system::state_card(ui, active, |ui| {
             self.show_action_header(ui, StageAction::Daily, active);
             if let Some(index) = self.daily_step.filter(|_| active) {
@@ -402,6 +406,143 @@ impl PlayerApp {
         });
     }
 
+    /// "My routines": each custom routine with Start and a gear, plus New.
+    pub(super) fn show_custom_routines_card(&mut self, ui: &mut egui::Ui) {
+        let running = self.running_routine.is_some() && self.stage_cancel.is_some();
+        design_system::state_card(ui, running, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new(tr!("app-dashboard-my-routines"))
+                        .size(14.0)
+                        .color(ColorTokens::TEXT_PRIMARY),
+                );
+                if running {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        status_badge(
+                            ui,
+                            if self.recovery_notice.is_some() {
+                                tr!("app-dashboard-recovering")
+                            } else {
+                                tr!("app-dashboard-running")
+                            },
+                            true,
+                        );
+                    });
+                }
+            });
+            if let Some(error) = &self.custom_routines_error {
+                ui.colored_label(
+                    ColorTokens::CLOSE_HOVER,
+                    tr!("app-custom-routine-could-not-be-saved", error = error),
+                );
+            }
+            if self.custom_routines.list().is_empty() {
+                ui.label(tr!("app-dashboard-no-custom-routines"));
+            }
+            let mut start = None;
+            let mut edit = None;
+            let mut stop = false;
+            for custom in self.custom_routines.list() {
+                ui.add_space(SpaceTokens::SM);
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(
+                            !self.busy && !custom.routine.steps.is_empty(),
+                            primary_button(tr!("app-dashboard-start")),
+                        )
+                        .clicked()
+                    {
+                        start = Some(custom.id);
+                    }
+                    if self.running_routine == Some(custom.id)
+                        && self.stage_cancel.is_some()
+                        && ui.add(design_system::stop_button("Stop")).clicked()
+                    {
+                        stop = true;
+                    }
+                    ui.label(egui::RichText::new(&custom.name).color(ColorTokens::TEXT_PRIMARY));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let open = self
+                            .custom_editor
+                            .as_ref()
+                            .is_some_and(|editor| editor.id == Some(custom.id));
+                        if settings_gear(ui, &custom.name, open).clicked() {
+                            edit = Some(Some(custom.id));
+                        }
+                    });
+                });
+                match self.routine_progress(custom.id) {
+                    Some(progress) => ui.label(progress),
+                    None => ui.small(tr!(
+                        "app-dashboard-custom-routine-steps",
+                        steps = custom.routine.steps.len()
+                    )),
+                };
+                if let Some((_, error)) = self
+                    .custom_error
+                    .as_ref()
+                    .filter(|(failed, _)| *failed == custom.id)
+                {
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(error).color(ColorTokens::DANGER_HOVER),
+                        )
+                        .wrap(),
+                    );
+                }
+            }
+            ui.add_space(SpaceTokens::SM);
+            let room = self.custom_routines.list().len() < custom_routine::MAX_ROUTINES;
+            let new = ui.add_enabled(
+                !self.busy && room,
+                egui::Button::new(tr!("app-dashboard-new-routine")),
+            );
+            let new = if room {
+                new
+            } else {
+                new.on_disabled_hover_text(tr!(
+                    "custom-routine-too-many",
+                    max = custom_routine::MAX_ROUTINES
+                ))
+            };
+            if new.clicked() {
+                edit = Some(None);
+            }
+            if stop {
+                let _ = self.request_stop(remote_bridge::StopSource::Pc);
+            }
+            if let Some(id) = start {
+                let _ = self.start_custom_routine(id);
+            }
+            if let Some(id) = edit {
+                self.open_custom_editor(id);
+            }
+        });
+    }
+
+    /// "<name> · step i/n" while the routine `id` runs.
+    pub(super) fn routine_progress(&self, id: u32) -> Option<String> {
+        if self.running_routine != Some(id) {
+            return None;
+        }
+        let custom = self.custom_routines.get(id)?;
+        let index = self.daily_step?;
+        Some(tr!(
+            "app-dashboard-routine-step",
+            name = custom.name.as_str(),
+            index = index + 1,
+            steps = custom.routine.steps.len()
+        ))
+    }
+
+    /// The steps of the running routine: the custom routine's when one runs,
+    /// otherwise the Daily's.
+    pub(super) fn running_steps(&self) -> &[StageAction] {
+        self.running_routine
+            .and_then(|id| self.custom_routines.get(id))
+            .map_or(&self.daily_routine.steps, |custom| &custom.routine.steps)
+    }
+
     pub(super) fn show_action_header(
         &mut self,
         ui: &mut egui::Ui,
@@ -423,6 +564,7 @@ impl PlayerApp {
                 .clicked()
                 {
                     self.update_dialog_open = false;
+                    self.custom_editor = None;
                     self.action_settings_dialog = Some(action);
                 }
                 if active {
@@ -454,4 +596,38 @@ pub(super) fn progress_metric(ui: &mut egui::Ui, label: &str, value: &str) {
                 .color(ColorTokens::GLOW),
         );
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_running_routine_shows_its_name_and_step() {
+        let mut app = PlayerApp::for_tests();
+        let id = app
+            .custom_routines
+            .create(
+                "Morning",
+                Routine {
+                    steps: vec![StageAction::MailRewards, StageAction::FriendRewards],
+                    ..Routine::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(app.routine_progress(id), None);
+        app.running_routine = Some(id);
+        app.daily_step = Some(1);
+        assert_eq!(
+            app.routine_progress(id),
+            Some(tr!(
+                "app-dashboard-routine-step",
+                name = "Morning",
+                index = 2,
+                steps = 2
+            ))
+        );
+        // Another routine's row shows nothing.
+        assert_eq!(app.routine_progress(id + 1), None);
+    }
 }

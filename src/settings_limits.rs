@@ -16,13 +16,6 @@ pub(crate) const EMPORIUM_BUDGET: RangeInclusive<u32> = 0..=100_000;
 
 /// Returns `value` when it lies in `range`, otherwise a translated error that
 /// names `what` and the range.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "used by the remote settings editor in a later task"
-    )
-)]
 pub(crate) fn check(range: &RangeInclusive<u32>, value: u32, what: &str) -> Result<u32, String> {
     if range.contains(&value) {
         Ok(value)

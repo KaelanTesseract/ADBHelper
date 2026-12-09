@@ -40,12 +40,10 @@ impl PlayerApp {
             self.fishing_warning_open = true;
             return Ok(());
         }
-        self.action_error = None;
-        self.recovery_notice = None;
+        self.clear_run_notices();
         if action == StageAction::Daily {
             self.daily_notice = None;
         }
-        self.daily_step = None;
         if matches!(
             action,
             StageAction::HeroScan
@@ -55,15 +53,49 @@ impl PlayerApp {
         ) {
             self.scan_exports.retain(|(owner, _)| *owner != action);
         }
-        let steps = if action == StageAction::Daily {
-            self.daily_routine.steps.clone()
+        let (routine, kind) = if action == StageAction::Daily {
+            (self.daily_routine.clone(), RunKind::Daily)
         } else {
-            vec![action]
+            let routine = Routine {
+                steps: vec![action],
+                ..self.daily_routine.clone()
+            };
+            (routine, RunKind::Single(action))
         };
-        if steps.is_empty() {
-            let error: String = tr!("app-run-add-at-least-one-step-in").into();
-            self.action_error = Some((action, error.clone()));
-            return Err(error);
+        self.launch(routine, kind, action.label().to_string())
+            .inspect_err(|error| self.action_error = Some((action, error.clone())))
+    }
+
+    /// Starts the custom routine `id` with the Daily runner. Its steps are
+    /// copied now; `running_routine` names it until the run ends.
+    pub(super) fn start_custom_routine(&mut self, id: u32) -> Result<(), String> {
+        if self.busy {
+            return Err(tr!("remote-error-busy").into());
+        }
+        let Some(custom) = self.custom_routines.get(id).cloned() else {
+            return Err(tr!("custom-routine-unknown").into());
+        };
+        self.clear_run_notices();
+        self.launch(custom.routine, RunKind::Custom(id), custom.name)
+            .inspect_err(|error| self.custom_error = Some((id, error.clone())))
+    }
+
+    fn clear_run_notices(&mut self) {
+        self.action_error = None;
+        self.custom_error = None;
+        self.recovery_notice = None;
+        self.daily_step = None;
+    }
+
+    /// Checks `routine` and runs its steps on a new thread. `label` names the
+    /// run in the log.
+    fn launch(&mut self, routine: Routine, kind: RunKind, label: String) -> Result<(), String> {
+        if routine.steps.is_empty() {
+            return Err(match kind {
+                RunKind::Custom(_) => tr!("app-run-add-at-least-one-step-routine"),
+                _ => tr!("app-run-add-at-least-one-step-in"),
+            }
+            .into());
         }
         let settings = RunSettings {
             selection: self.stage_selection,
@@ -74,57 +106,53 @@ impl PlayerApp {
             battle: self.battle_options,
             arena: self.arena_settings,
             supreme: self.supreme_settings,
-            diamond_hourglasses: self.daily_routine.diamond_hourglasses,
-            emporium: self.daily_routine.emporium,
+            diamond_hourglasses: routine.diamond_hourglasses,
+            emporium: routine.emporium,
             guild_scan: self.guild_scan.clone(),
             hero_db_max_age_days: self.hero_db_max_age_days,
         };
-        for step in &steps {
+        for step in &routine.steps {
             if settings.mode(*step).is_none() {
-                let error = tr!(
+                return Err(tr!(
                     "app-run-select-stages-or-towers-for-label",
                     label = step.label()
-                );
-                self.action_error = Some((action, error.clone()));
-                return Err(error);
+                ));
             }
         }
         let Some(serial) = self.selected_serial() else {
-            let error: String = tr!("app-run-connect-a-device-in-settings-first").into();
-            self.action_error = Some((action, error.clone()));
-            return Err(error);
+            return Err(tr!("app-run-connect-a-device-in-settings-first").into());
         };
         self.activity.start(
-            settings.mode(steps[0]).expect("steps validated"),
+            settings.mode(routine.steps[0]).expect("steps validated"),
             Instant::now(),
         );
         let cancelled = Arc::new(AtomicBool::new(false));
         self.stage_cancel = Some(cancelled.clone());
+        let action = kind.action();
         self.active_action = Some(action);
+        if let RunKind::Custom(id) = kind {
+            self.running_routine = Some(id);
+        }
         self.busy = true;
-        self.log(tr!("app-run-label-started", label = action.label()));
+        self.log(tr!("app-run-label-started", label = label.as_str()));
         let sender = self.sender.clone();
         thread::spawn(move || {
             let mut progression = progression::RunState::default();
-            let daily_steps = steps.clone();
+            let daily_steps = routine.steps.clone();
+            let is_routine = kind.is_routine();
             let mut reached = 0;
             let mut failed = Vec::new();
-            let outcome = Routine {
-                steps,
-                diamond_hourglasses: settings.diamond_hourglasses,
-                emporium: settings.emporium,
-            }
-            .run(
+            let outcome = routine.run(
                 &cancelled,
                 |index, step| {
                     reached = index;
-                    if action == StageAction::Daily {
+                    if is_routine {
                         let _ = sender.send(Event::DailyStep(index));
                     }
                     run_step(
                         &serial,
                         step,
-                        action == StageAction::Daily,
+                        is_routine,
                         &settings,
                         &mut progression,
                         &cancelled,
@@ -139,23 +167,23 @@ impl PlayerApp {
                     result
                 },
             );
-            let result = outcome.and_then(|outcome| failed_steps(action, &outcome));
+            let result = outcome.and_then(|outcome| failed_steps(&label, is_routine, &outcome));
             let ended_early = result.as_ref().err().cloned();
             let (message, error) = match result {
-                Ok(None) => (tr!("app-run-label-finished", label = action.label()), None),
-                // A Daily with failed steps shows its summary where errors appear.
+                Ok(None) => (tr!("app-run-label-finished", label = label.as_str()), None),
+                // A routine with failed steps shows its summary where errors appear.
                 Ok(Some(summary)) => (summary.clone(), Some(summary)),
                 Err(error) => (
                     tr!(
                         "app-run-label-stopped-error",
-                        label = action.label(),
+                        label = label.as_str(),
                         error = error
                     ),
                     Some(error),
                 ),
             };
             let _ = sender.send(Event::log(message));
-            if action == StageAction::Daily {
+            if kind == RunKind::Daily {
                 let _ = sender.send(Event::DailyFinished(remote_bridge::DailyRun {
                     steps: daily_steps,
                     reached,
@@ -172,18 +200,44 @@ impl PlayerApp {
     }
 }
 
+/// What a run started: one action, the Daily, or a custom routine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RunKind {
+    Single(StageAction),
+    Daily,
+    Custom(u32),
+}
+
+impl RunKind {
+    /// The action the dashboard and the phone see as running. A custom
+    /// routine runs as the Daily; `running_routine` tells them apart.
+    fn action(self) -> StageAction {
+        match self {
+            Self::Single(action) => action,
+            Self::Daily | Self::Custom(_) => StageAction::Daily,
+        }
+    }
+
+    /// Routines report each step and list their failed steps at the end.
+    fn is_routine(self) -> bool {
+        !matches!(self, Self::Single(_))
+    }
+}
+
 /// The summary of a run that was not stopped early: `None` when every step
-/// finished, the failed steps for a Daily. A single action that failed is
+/// finished, the failed steps for a routine. A single action that failed is
 /// still reported as stopped with its error.
-fn failed_steps(action: StageAction, outcome: &RoutineOutcome) -> Result<Option<String>, String> {
+fn failed_steps(
+    label: &str,
+    routine: bool,
+    outcome: &RoutineOutcome,
+) -> Result<Option<String>, String> {
     match outcome.failed.as_slice() {
         [] => Ok(None),
-        [(step, error)] if action != StageAction::Daily => {
-            Err(format!("{} · {error}", step.label()))
-        }
+        [(step, error)] if !routine => Err(format!("{} · {error}", step.label())),
         failed => Ok(Some(tr!(
             "app-run-label-finished-failed-steps",
-            label = action.label(),
+            label = label,
             steps = failed
                 .iter()
                 .map(|(step, _)| step.label())
@@ -442,12 +496,13 @@ mod tests {
     #[test]
     fn a_daily_lists_its_failed_steps_and_a_single_action_still_stops() {
         let mut outcome = RoutineOutcome::default();
-        assert_eq!(failed_steps(StageAction::Daily, &outcome), Ok(None));
+        let daily = StageAction::Daily.label();
+        assert_eq!(failed_steps(daily, true, &outcome), Ok(None));
         outcome.failed = vec![
             (StageAction::CollectAffinity, "Could not verify".into()),
             (StageAction::Arena, "no opponent".into()),
         ];
-        let summary = failed_steps(StageAction::Daily, &outcome).unwrap().unwrap();
+        let summary = failed_steps(daily, true, &outcome).unwrap().unwrap();
         assert!(
             summary.contains(StageAction::CollectAffinity.label()),
             "{summary}"
@@ -455,12 +510,91 @@ mod tests {
         assert!(summary.contains(StageAction::Arena.label()), "{summary}");
         outcome.failed.truncate(1);
         assert_eq!(
-            failed_steps(StageAction::CollectAffinity, &outcome),
+            failed_steps(StageAction::CollectAffinity.label(), false, &outcome),
             Err(format!(
                 "{} · Could not verify",
                 StageAction::CollectAffinity.label()
             ))
         );
+    }
+
+    fn app_with_routine(steps: Vec<StageAction>) -> (PlayerApp, u32) {
+        let mut app = PlayerApp::for_tests();
+        let id = app
+            .custom_routines
+            .create(
+                "Morning",
+                Routine {
+                    steps,
+                    ..Routine::default()
+                },
+            )
+            .unwrap();
+        (app, id)
+    }
+
+    #[test]
+    fn an_unknown_custom_routine_does_not_start() {
+        let mut app = PlayerApp::for_tests();
+        assert_eq!(
+            app.start_custom_routine(7),
+            Err(tr!("custom-routine-unknown").to_string())
+        );
+        assert!(!app.busy);
+        assert_eq!(app.running_routine, None);
+    }
+
+    #[test]
+    fn an_empty_custom_routine_asks_for_a_step() {
+        let (mut app, id) = app_with_routine(Vec::new());
+        let error = tr!("app-run-add-at-least-one-step-routine").to_string();
+        assert_eq!(app.start_custom_routine(id), Err(error.clone()));
+        assert_eq!(app.custom_error, Some((id, error)));
+        assert!(!app.busy);
+        assert_eq!(app.running_routine, None);
+    }
+
+    #[test]
+    fn a_custom_routine_does_not_start_while_busy() {
+        let (mut app, id) = app_with_routine(vec![StageAction::MailRewards]);
+        app.busy = true;
+        assert_eq!(
+            app.start_custom_routine(id),
+            Err(tr!("remote-error-busy").to_string())
+        );
+        assert_eq!(app.running_routine, None);
+        assert!(app.stage_cancel.is_none());
+    }
+
+    #[test]
+    fn a_custom_routine_needs_a_device_and_shows_the_error_on_its_row() {
+        let (mut app, id) = app_with_routine(vec![StageAction::MailRewards]);
+        let error = tr!("app-run-connect-a-device-in-settings-first").to_string();
+        assert_eq!(app.start_custom_routine(id), Err(error.clone()));
+        assert_eq!(app.custom_error, Some((id, error)));
+        // The Daily card keeps its own error line.
+        assert_eq!(app.action_error, None);
+        assert!(!app.busy);
+        assert_eq!(app.running_routine, None);
+    }
+
+    #[test]
+    fn a_routine_run_ends_and_clears_the_running_routine() {
+        let (mut app, id) = app_with_routine(vec![StageAction::MailRewards]);
+        app.busy = true;
+        app.active_action = Some(StageAction::Daily);
+        app.running_routine = Some(id);
+        app.sender
+            .send(Event::StagesFinished(
+                StageAction::Daily,
+                Some("no mail".into()),
+            ))
+            .unwrap();
+        app.sender.send(Event::Busy(false)).unwrap();
+        app.receive_events(&egui::Context::default());
+        assert_eq!(app.running_routine, None);
+        assert_eq!(app.custom_error, Some((id, "no mail".into())));
+        assert_eq!(app.action_error, None);
     }
 
     #[test]

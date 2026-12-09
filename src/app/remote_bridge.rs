@@ -148,8 +148,7 @@ impl PlayerApp {
         let daily = (self.active_action == Some(StageAction::Daily)).then(|| DailyProgress {
             step: self.daily_step.unwrap_or(0),
             steps: self
-                .daily_routine
-                .steps
+                .running_steps()
                 .iter()
                 .map(|step| step.label().to_string())
                 .collect(),

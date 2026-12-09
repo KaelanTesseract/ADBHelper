@@ -81,7 +81,6 @@ const FILE: &str = "custom-routines.json";
 
 impl CustomRoutines {
     /// The stored routines; an empty list when there is no file yet.
-    #[cfg_attr(test, expect(dead_code, reason = "tests use the file-name variants"))]
     pub fn load() -> Result<Self, String> {
         Self::load_from(FILE)
     }
@@ -121,7 +120,6 @@ impl CustomRoutines {
         Ok(Self { next_id, list })
     }
 
-    #[cfg_attr(test, expect(dead_code, reason = "tests use the file-name variants"))]
     pub fn save(&self) -> Result<(), String> {
         self.save_to(FILE)
     }
