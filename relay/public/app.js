@@ -1,9 +1,14 @@
 // ADBHelper remote page (spec §9). Talks only to api.php on this origin and
 // exchanges sealed JSON with the PC. Every PC-provided string goes through
 // textContent; nothing here parses HTML.
-import { b64urlEncode, deriveKeys, open, seal, TO_PC, TO_PHONE } from "./crypto.js";
-import { pickLang, translator } from "./i18n.js";
-import {
+// Modules load with the same `?v=` as app.js (set by index.php), so a phone
+// never mixes a new page with cached old modules.
+const ASSET_VERSION = new URL(import.meta.url).search;
+const { b64urlEncode, deriveKeys, open, seal, TO_PC, TO_PHONE } = await import(
+  `./crypto.js${ASSET_VERSION}`
+);
+const { pickLang, translator } = await import(`./i18n.js${ASSET_VERSION}`);
+const {
   awaitRefresh,
   checkAction,
   checkRoutine,
@@ -14,7 +19,7 @@ import {
   renderRoutineForm,
   renderSettingsList,
   setFormDisabled,
-} from "./settings.js";
+} = await import(`./settings.js${ASSET_VERSION}`);
 
 export const PAGE_PROTO = 1;
 
@@ -184,6 +189,7 @@ function setText(node, text) {
 
 function showSetup(text) {
   ui.remote.hidden = true;
+  ui.views.hidden = true;
   ui.setup.hidden = false;
   setText(ui.setup, text);
 }
@@ -197,7 +203,7 @@ async function boot() {
     "setup", "remote", "conn", "proto", "emulator", "running", "daily-step", "actions", "stop",
     "cmd-status", "activity", "refresh-daily", "daily-result", "dev", "forget", "title",
     "view-control", "view-settings", "control-view", "settings-view", "settings-body", "routines-box",
-    "routines",
+    "routines", "views",
   ]) {
     ui[id.replace(/-(\w)/g, (_, c) => c.toUpperCase())] = el(id);
   }
@@ -276,6 +282,7 @@ async function boot() {
 
   ui.setup.hidden = true;
   ui.remote.hidden = false;
+  ui.views.hidden = false;
   setText(ui.dev, t("device", { dev }));
   ui.stop.addEventListener("click", () => sendCommand("stop", {}));
   ui.refreshDaily.addEventListener("click", () => sendPlain({ t: "last_daily" }));

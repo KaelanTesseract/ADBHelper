@@ -1,18 +1,29 @@
-/* ADBHelper remote page: dark, mobile-first, one column (DESIGN_SYSTEM.md tokens). */
+/* ADBHelper remote page. Colours, radii and the cyan "active glow" follow the
+   desktop app (src/design_system.rs). Mobile first; two columns on wide screens. */
 :root {
   --canvas: #111115;
   --panel: #141419;
   --section: #17171c;
   --field: #1d1d23;
+  --control: #282a34;
+  --control-hover: #343846;
+  --control-edge: #4a4e5e;
   --active: #142328;
   --border: #2a2a31;
   --text: #ececf1;
   --text-2: #a5a5b0;
+  --text-3: #7d7d7d;
   --accent: #47e3e0;
   --accent-edge: #235f69;
+  --focus: #006dfd;
   --danger: #8e2b32;
   --danger-hover: #ae343d;
   --warn: #e3b347;
+  --error: #e5737b;
+  /* The desktop's light pool inside the bottom edge of an active control. */
+  --pool: radial-gradient(65% 95% at 45% 100%, rgba(71, 227, 224, 0.2), rgba(71, 227, 224, 0) 72%);
+  --pool-soft: radial-gradient(65% 95% at 45% 100%, rgba(71, 227, 224, 0.08), rgba(71, 227, 224, 0) 72%);
+  --halo: 0 0 14px rgba(71, 227, 224, 0.14);
   color-scheme: dark;
 }
 
@@ -39,28 +50,36 @@ main {
   padding: max(12px, env(safe-area-inset-top)) 12px max(24px, env(safe-area-inset-bottom));
 }
 
+/* Header: brand on the left, view tabs like the desktop navigation. */
 .top {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  margin: 4px 0 12px;
+  gap: 10px 12px;
+  margin: 4px 0 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
 }
 
 .logo {
   border-radius: 6px;
+  filter: drop-shadow(0 0 6px rgba(71, 227, 224, 0.35));
 }
 
 h1 {
   font-size: 20px;
   font-weight: 600;
   margin: 0;
+  letter-spacing: 0.2px;
 }
 
 h2 {
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--text-2);
-  margin: 0 0 8px;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  margin: 0 0 10px;
 }
 
 p {
@@ -72,8 +91,15 @@ p {
 }
 
 .conn {
-  color: var(--text-2);
-  font-size: 13px;
+  display: inline-block;
+  color: var(--accent);
+  font-size: 12px;
+  letter-spacing: 0.3px;
+  background: var(--pool), var(--active);
+  border: 1px solid var(--accent-edge);
+  border-radius: 1px;
+  padding: 3px 8px;
+  margin: 0 0 12px;
 }
 
 .warn {
@@ -85,7 +111,7 @@ p {
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: 2px;
-  padding: 12px;
+  padding: 14px;
   margin: 0 0 12px;
 }
 
@@ -105,25 +131,41 @@ p {
   gap: 8px;
 }
 
+.row h2 {
+  margin: 0;
+}
+
+/* Controls: the desktop's control fill with a soft cyan pool; stronger glow on
+   hover, press and for the running action. */
 button {
   font: inherit;
   color: var(--text);
-  background: var(--field);
-  border: 1px solid var(--border);
+  background: var(--pool-soft), var(--control);
+  border: 1px solid var(--control-edge);
   border-radius: 3px;
   min-height: 44px;
   padding: 8px 12px;
   cursor: pointer;
   touch-action: manipulation;
+  transition: border-color 0.12s, box-shadow 0.12s, background-color 0.12s;
+}
+
+@media (hover: hover) {
+  button:hover:not(:disabled) {
+    background: var(--pool), var(--control-hover);
+    border-color: var(--accent-edge);
+    box-shadow: var(--halo);
+  }
 }
 
 button:active:not(:disabled) {
-  background: var(--active);
-  border-color: var(--accent-edge);
+  background: var(--pool), var(--active);
+  border-color: var(--accent);
+  box-shadow: var(--halo);
 }
 
 button:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus);
   outline-offset: 1px;
 }
 
@@ -136,12 +178,24 @@ button:disabled {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px;
-  margin-bottom: 8px;
+  margin-bottom: 10px;
 }
 
-.actions button.current {
-  border-color: var(--accent);
+.actions button {
+  overflow-wrap: anywhere;
+  min-height: 52px;
+}
+
+.actions button.current,
+.views button.current {
+  background: var(--pool), var(--active);
+  border-color: var(--accent-edge);
   color: var(--accent);
+  box-shadow: var(--halo);
+}
+
+#routines-box h2 {
+  margin-top: 4px;
 }
 
 .stop {
@@ -151,9 +205,18 @@ button:disabled {
   margin-bottom: 8px;
 }
 
+@media (hover: hover) {
+  .stop:hover:not(:disabled) {
+    background: var(--danger-hover);
+    border-color: var(--danger-hover);
+    box-shadow: 0 0 14px rgba(174, 52, 61, 0.3);
+  }
+}
+
 .stop:active:not(:disabled) {
   background: var(--danger-hover);
   border-color: var(--danger-hover);
+  box-shadow: 0 0 14px rgba(174, 52, 61, 0.3);
 }
 
 button.small {
@@ -165,11 +228,27 @@ button.small {
 button.link {
   background: none;
   border: none;
+  box-shadow: none;
   color: var(--text-2);
   text-decoration: underline;
   padding: 8px 0;
+  min-height: 0;
 }
 
+/* View tabs in the header, like the desktop's Dashboard / Settings tabs. */
+.views {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  width: 100%;
+}
+
+.views button {
+  min-height: 38px;
+  font-size: 14px;
+}
+
+/* Activity: the PC's panel. */
 .activity {
   overflow-wrap: anywhere;
 }
@@ -178,7 +257,7 @@ button.link {
   background: var(--section);
   border: 1px solid var(--border);
   border-radius: 2px;
-  padding: 8px 10px;
+  padding: 10px 12px;
   margin: 0 0 8px;
 }
 
@@ -187,30 +266,33 @@ button.link {
 }
 
 .mode-card.active {
-  background: var(--active);
+  background: var(--pool), var(--active);
   border-color: var(--accent-edge);
+  box-shadow: var(--halo);
 }
 
 .mode-head {
-  color: var(--text-2);
-  font-size: 12px;
+  color: var(--text-3);
+  font-size: 11px;
+  letter-spacing: 0.6px;
   margin: 0 0 2px;
 }
 
 .mode-name {
-  margin: 0 0 4px;
+  margin: 0 0 6px;
 }
 
 .mode-name.current {
   color: var(--accent);
+  text-shadow: 0 0 10px rgba(71, 227, 224, 0.35);
 }
 
 .metrics {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 16px;
+  gap: 4px 18px;
   border-top: 1px solid var(--border);
-  padding-top: 6px;
+  padding-top: 8px;
 }
 
 .metric {
@@ -220,13 +302,16 @@ button.link {
 }
 
 .metric-label {
-  color: var(--text-2);
-  font-size: 12px;
+  color: var(--text-3);
+  font-size: 11px;
+  letter-spacing: 0.6px;
 }
 
 .metric-value {
   color: var(--accent);
-  font-size: 18px;
+  font-size: 22px;
+  font-weight: 600;
+  text-shadow: 0 0 10px rgba(71, 227, 224, 0.3);
 }
 
 .daily .ok {
@@ -234,31 +319,39 @@ button.link {
 }
 
 .daily .failed {
-  color: #e5737b;
+  color: var(--error);
 }
 
 .daily div {
-  padding: 2px 0;
+  padding: 3px 0;
+  border-bottom: 1px solid var(--border);
 }
 
-/* View switch and settings view (spec §6.4). */
-.views {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-  margin: 0 0 12px;
+.daily div:last-child {
+  border-bottom: none;
 }
 
-.views button.current {
-  border-color: var(--accent);
-  color: var(--accent);
+.foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin-top: 4px;
 }
 
+.foot p {
+  margin: 0;
+}
+
+/* Settings view (spec §6.4). */
 .settings h3 {
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--text-2);
-  margin: 12px 0 8px;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  margin: 14px 0 8px;
 }
 
 .settings h3:first-child {
@@ -271,24 +364,21 @@ button.link {
 }
 
 .settings .row {
-  margin-bottom: 8px;
-}
-
-.actions button {
-  overflow-wrap: anywhere;
+  margin-bottom: 10px;
 }
 
 button.wide {
   width: 100%;
   margin: 0 0 8px;
+  text-align: left;
 }
 
 .form-section {
   background: var(--section);
   border: 1px solid var(--border);
   border-radius: 2px;
-  padding: 8px 10px;
-  margin: 0 0 8px;
+  padding: 10px 12px;
+  margin: 0 0 10px;
 }
 
 .form-section h3 {
@@ -334,8 +424,9 @@ select {
 
 input:focus-visible,
 select:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus);
   outline-offset: 1px;
+  border-color: var(--accent-edge);
 }
 
 input:disabled,
@@ -361,7 +452,7 @@ select:disabled {
 }
 
 .form-status.error {
-  color: #e5737b;
+  color: var(--error);
 }
 
 .form-buttons {
@@ -370,11 +461,57 @@ select:disabled {
 }
 
 button.primary {
+  background: var(--pool), var(--active);
   border-color: var(--accent-edge);
   color: var(--accent);
+  box-shadow: var(--halo);
 }
 
 button.danger {
   background: var(--danger);
   border-color: var(--danger);
+}
+
+/* Wide screens (a PC browser): normal desktop view, two columns. */
+@media (min-width: 900px) {
+  main {
+    max-width: 1180px;
+    padding: 20px 28px 32px;
+  }
+
+  .top {
+    flex-wrap: nowrap;
+    margin-bottom: 14px;
+  }
+
+  .views {
+    display: flex;
+    width: auto;
+    margin-left: auto;
+  }
+
+  .views button {
+    min-width: 132px;
+  }
+
+  .control-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+    gap: 16px;
+    align-items: start;
+  }
+
+  .actions {
+    grid-template-columns: repeat(3, 1fr);
+  }
+
+  .settings {
+    max-width: 760px;
+    margin-left: auto;
+    margin-right: auto;
+  }
+
+  .form-buttons {
+    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  }
 }
