@@ -197,7 +197,16 @@ pub fn check_steps(routine: &Routine) -> Result<(), String> {
     {
         return Err(tr!("custom-routine-step-invalid").into());
     }
-    routine.validate()?;
+    // A duplicate step: name the custom routine's rule, not the Daily's.
+    routine
+        .validate()
+        .map_err(|_| String::from(tr!("custom-routine-step-invalid")))?;
+    check_budgets(routine)
+}
+
+/// Whether the diamond and Emporium budgets of `routine` lie inside the
+/// settings ranges. Shared by custom routines and the Daily.
+pub fn check_budgets(routine: &Routine) -> Result<(), String> {
     let hourglasses = &routine.diamond_hourglasses;
     limits::check(
         &limits::DIAMOND_PURCHASES,

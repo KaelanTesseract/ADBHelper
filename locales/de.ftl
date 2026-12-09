@@ -930,3 +930,5 @@ custom-routine-diamond-budget = Diamantenbudget
 custom-routine-emporium-diamonds = Emporium-Diamantenbudget
 custom-routine-emporium-pal-coins = Emporium-Pal-Münzen-Budget
 custom-routine-emporium-dream-fragments = Emporium-Traumfragmente-Budget
+remote-settings-changed-from-phone = Einstellungen von { $area } vom Handy { $dev } geändert.
+remote-error-not-saved = Übernommen, aber nicht gespeichert: { $error }

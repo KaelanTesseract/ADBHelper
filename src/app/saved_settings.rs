@@ -122,6 +122,16 @@ fn opponent_index(opponent: OpponentPosition) -> usize {
         .unwrap_or(0)
 }
 
+/// Writes the app's settings now and remembers them as saved, so
+/// `save_settings_if_changed` does not write them again.
+pub(super) fn save_from_app(app: &mut PlayerApp) -> Result<(), String> {
+    let current = SavedSettings::from_app(app);
+    current.save()?;
+    app.saved_settings = current;
+    app.settings_save_error = None;
+    Ok(())
+}
+
 impl SavedSettings {
     pub(super) fn from_app(app: &PlayerApp) -> Self {
         Self {

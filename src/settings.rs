@@ -31,7 +31,11 @@ pub fn file(name: &str) -> io::Result<PathBuf> {
 pub fn write(name: &str, bytes: &[u8]) -> io::Result<()> {
     let path = file(name)?;
     std::fs::create_dir_all(path.parent().expect("settings file has a directory"))?;
-    let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
+    // One temporary file per write, so two writes of the same file (tests run
+    // in parallel threads) never share it.
+    static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let write = WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let temporary = path.with_extension(format!("{}.{write}.tmp", std::process::id()));
     std::fs::write(&temporary, bytes)?;
     let result = std::fs::rename(&temporary, path);
     if result.is_err() {

@@ -43,6 +43,7 @@ use crate::design_system::{
 };
 use crate::localization::{tr, Language};
 use crate::remote::protocol::{LastDailyMessage, StateMessage};
+use crate::remote::settings_msg::SettingsMessage;
 use crate::remote::worker::{RemoteHandle, RemoteStatus};
 use crate::routine::{Action as StageAction, DailyCategory, Routine};
 use crate::updater;
@@ -296,6 +297,12 @@ pub struct PlayerApp {
     /// When the state last went to the worker; activity changes go out at
     /// most once per second.
     remote_sent_at: Option<Instant>,
+    /// The settings last sent to the worker, without `rev` (and without the
+    /// fields the worker fills in); `None` sends the next one at once.
+    remote_sent_settings: Option<SettingsMessage>,
+    /// `rev` of the last settings sent. Only ever goes up while the app
+    /// runs, also across remote off and on: the worker keeps the higher one.
+    remote_settings_rev: u64,
     /// Result of the last Daily of this session.
     last_daily: Option<LastDailyMessage>,
     /// The Settings switch; saved in `settings.json`, the secret is not.
@@ -420,6 +427,8 @@ impl PlayerApp {
             remote_status: RemoteStatus::Connecting,
             remote_sent_state: None,
             remote_sent_at: None,
+            remote_sent_settings: None,
+            remote_settings_rev: 0,
             last_daily: None,
             remote_enabled: false,
             remote_ui: remote_settings::RemoteUi::default(),
@@ -549,6 +558,8 @@ impl PlayerApp {
             remote_status: RemoteStatus::Connecting,
             remote_sent_state: None,
             remote_sent_at: None,
+            remote_sent_settings: None,
+            remote_settings_rev: 0,
             last_daily: None,
             remote_enabled: false,
             remote_ui: remote_settings::RemoteUi::default(),

@@ -930,3 +930,5 @@ custom-routine-diamond-budget = Diamond budget
 custom-routine-emporium-diamonds = Emporium diamonds budget
 custom-routine-emporium-pal-coins = Emporium pal coins budget
 custom-routine-emporium-dream-fragments = Emporium dream fragments budget
+remote-settings-changed-from-phone = Settings of { $area } changed from phone { $dev }.
+remote-error-not-saved = Applied, but not saved: { $error }
