@@ -16,6 +16,7 @@ use super::protocol::{
     MAX_OUTGOING_PLAINTEXT, PROTO,
 };
 use super::relay::{GetReply, PollHint, Relay, RelayError};
+use super::settings_msg::SettingsMessage;
 
 /// How long a `watch` keeps the PC publishing.
 const WATCH_WINDOW: Duration = Duration::from_secs(60);
@@ -63,6 +64,7 @@ pub enum AppUpdate {
     State(StateMessage),
     Ack(Ack),
     LastDaily(LastDailyMessage),
+    Settings(SettingsMessage),
 }
 
 /// Everything the worker keeps between poll cycles.
@@ -89,6 +91,10 @@ pub struct WorkerState {
     acks: Vec<Ack>,
     last_daily: Option<LastDailyMessage>,
     last_daily_wanted: bool,
+    /// Latest settings the app sent; `s`, `q` and `time` are set when published.
+    settings: Option<SettingsMessage>,
+    /// The phone wants the settings and they were not published yet.
+    settings_wanted: bool,
     more_waiting: bool,
 }
 
@@ -120,6 +126,8 @@ impl WorkerState {
             acks: Vec::new(),
             last_daily: None,
             last_daily_wanted: false,
+            settings: None,
+            settings_wanted: false,
             more_waiting: false,
         }
     }
@@ -136,7 +144,7 @@ fn new_session_id() -> String {
 /// One poll cycle: read `to-pc`, handle commands, publish if watched.
 /// Returns how long to sleep before the next cycle.
 pub fn run_once(state: &mut WorkerState, relay: &mut dyn Relay, now: Instant) -> Duration {
-    state.drain_updates();
+    state.drain_updates(now);
     state.guard.rotate_if_due(now);
     match state.cycle(relay, now) {
         Ok(()) => {
@@ -152,7 +160,7 @@ pub fn run_once(state: &mut WorkerState, relay: &mut dyn Relay, now: Instant) ->
 }
 
 impl WorkerState {
-    fn drain_updates(&mut self) {
+    fn drain_updates(&mut self, now: Instant) {
         while let Ok(update) = self.updates.try_recv() {
             match update {
                 AppUpdate::State(message) => {
@@ -167,6 +175,16 @@ impl WorkerState {
                     self.dirty = true;
                 }
                 AppUpdate::LastDaily(message) => self.last_daily = Some(message),
+                AppUpdate::Settings(message) => {
+                    let newer = self
+                        .settings
+                        .as_ref()
+                        .is_none_or(|old| message.rev > old.rev);
+                    self.settings = Some(message);
+                    if newer && self.is_watched(now) {
+                        self.settings_wanted = true;
+                    }
+                }
             }
         }
     }
@@ -221,18 +239,22 @@ impl WorkerState {
         }));
         match incoming.command {
             RemoteCommand::Watch => {
+                if !self.is_watched(now) {
+                    // A new watch window starts with the settings.
+                    self.settings_wanted = true;
+                }
                 self.watch_until = Some(now + WATCH_WINDOW);
                 self.watch_pending = true;
             }
             RemoteCommand::LastDaily => self.last_daily_wanted = true,
-            // Task 5: the settings commands are answered and forwarded later.
-            RemoteCommand::GetSettings
+            RemoteCommand::GetSettings => self.settings_wanted = true,
+            command @ (RemoteCommand::Start(_)
+            | RemoteCommand::Stop
             | RemoteCommand::SetAction(_)
             | RemoteCommand::SetDaily(_)
             | RemoteCommand::SetRoutine { .. }
             | RemoteCommand::DeleteRoutine(_)
-            | RemoteCommand::StartRoutine(_) => {}
-            command @ (RemoteCommand::Start(_) | RemoteCommand::Stop) => {
+            | RemoteCommand::StartRoutine(_)) => {
                 self.emit(WorkerEvent::Command {
                     id: incoming.id,
                     dev: incoming.dev,
@@ -261,6 +283,30 @@ impl WorkerState {
             )?;
             self.q += 1;
             self.last_daily_wanted = false;
+        }
+
+        // Without settings from the app nothing is sent; they follow on arrival.
+        if self.settings_wanted {
+            if let Some(settings) = &self.settings {
+                let message = SettingsMessage {
+                    t: "settings".into(),
+                    s: self.session.clone(),
+                    q: self.q,
+                    time: unix_millis(),
+                    ver: VERSION.into(),
+                    proto: PROTO,
+                    ..settings.clone()
+                };
+                let json = serde_json::to_vec(&message).expect("serializable");
+                if json.len() <= MAX_OUTGOING_PLAINTEXT {
+                    relay.put(
+                        &self.keys.box_to_phone,
+                        &self.keys.seal(Direction::ToPhone, &json),
+                    )?;
+                    self.q += 1;
+                }
+                self.settings_wanted = false;
+            }
         }
 
         if !self.is_watched(now) {
@@ -915,6 +961,152 @@ mod tests {
         assert_eq!(published[1]["result"]["finished"], "12:30");
         assert!(published[1]["q"].as_u64() > published[0]["q"].as_u64());
         assert!(h.commands().is_empty(), "handled inside the worker");
+    }
+
+    fn settings_message(rev: u64) -> SettingsMessage {
+        use crate::remote::settings_msg::{DiamondDto, EmporiumDto, RoutineDto};
+        SettingsMessage {
+            t: "settings".into(),
+            s: String::new(),
+            q: 0,
+            time: 0,
+            ver: String::new(),
+            proto: 0,
+            rev,
+            busy: false,
+            actions: serde_json::Map::new(),
+            daily: RoutineDto {
+                steps: Vec::new(),
+                emporium: EmporiumDto {
+                    diamonds: 0,
+                    pal_coins: 0,
+                    dream_fragments: 0,
+                    full_price_affinity: false,
+                },
+                diamond: DiamondDto {
+                    purchases: 1,
+                    budget: 0,
+                },
+            },
+            routines: Vec::new(),
+            catalog: Vec::new(),
+        }
+    }
+
+    fn settings_published(h: &Harness) -> Vec<serde_json::Value> {
+        h.published()
+            .into_iter()
+            .filter(|m| m["t"] == "settings")
+            .collect()
+    }
+
+    #[test]
+    fn first_watch_publishes_settings_once() {
+        let mut h = harness();
+        h.updates
+            .send(AppUpdate::Settings(settings_message(1)))
+            .unwrap();
+        h.updates
+            .send(AppUpdate::State(state_message(false)))
+            .unwrap();
+        h.watch();
+        h.run(0);
+        let sent = settings_published(&h);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["rev"], 1);
+        assert!(!sent[0]["s"].as_str().unwrap().is_empty());
+        assert!(sent[0]["time"].as_u64().unwrap() > 0);
+        h.watch();
+        h.run(5);
+        assert_eq!(settings_published(&h).len(), 1, "same window");
+        h.run(100);
+        h.watch();
+        h.run(101);
+        assert_eq!(settings_published(&h).len(), 2, "new window");
+        let qs: Vec<u64> = h
+            .published()
+            .iter()
+            .map(|m| m["q"].as_u64().unwrap())
+            .collect();
+        assert!(qs.windows(2).all(|w| w[0] < w[1]), "q rises: {qs:?}");
+    }
+
+    #[test]
+    fn watch_before_app_settings_publishes_on_arrival() {
+        let mut h = harness();
+        h.watch();
+        h.run(0);
+        assert!(settings_published(&h).is_empty());
+        h.updates
+            .send(AppUpdate::Settings(settings_message(1)))
+            .unwrap();
+        h.run(1);
+        assert_eq!(settings_published(&h).len(), 1);
+        h.run(2);
+        assert_eq!(settings_published(&h).len(), 1, "only once");
+    }
+
+    #[test]
+    fn get_settings_publishes_one() {
+        let mut h = harness();
+        h.updates
+            .send(AppUpdate::Settings(settings_message(1)))
+            .unwrap();
+        h.phone_sends(r#"{"t":"get_settings","dev":"7F3A"}"#);
+        h.run(0);
+        assert_eq!(settings_published(&h).len(), 1);
+        h.phone_sends(r#"{"t":"get_settings","dev":"7F3A"}"#);
+        h.run(1);
+        assert_eq!(settings_published(&h).len(), 2);
+        assert!(h.commands().is_empty(), "handled inside the worker");
+    }
+
+    #[test]
+    fn new_rev_publishes_only_while_watched() {
+        let mut h = harness();
+        h.updates
+            .send(AppUpdate::Settings(settings_message(1)))
+            .unwrap();
+        h.run(0);
+        h.updates
+            .send(AppUpdate::Settings(settings_message(2)))
+            .unwrap();
+        h.run(1);
+        assert!(settings_published(&h).is_empty(), "unwatched");
+
+        h.watch();
+        h.run(2);
+        assert_eq!(settings_published(&h).len(), 1);
+        h.updates
+            .send(AppUpdate::Settings(settings_message(3)))
+            .unwrap();
+        h.run(3);
+        let sent = settings_published(&h);
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[1]["rev"], 3);
+        h.updates
+            .send(AppUpdate::Settings(settings_message(3)))
+            .unwrap();
+        h.run(4);
+        assert_eq!(settings_published(&h).len(), 2, "same rev");
+    }
+
+    #[test]
+    fn settings_commands_are_forwarded() {
+        let mut h = harness();
+        let ch = current_challenge(&mut h, 0);
+        let id = URL_SAFE_NO_PAD.encode([9u8; 16]);
+        let v = r#"{"name":"Mine","steps":["afk_rewards"],"emporium":{"diamonds":1,"pal_coins":2,"dream_fragments":3,"full_price_affinity":false},"diamond":{"purchases":1,"budget":50}}"#;
+        h.phone_sends(&format!(
+            r#"{{"t":"set_routine","id":"{id}","ch":"{ch}","dev":"7F3A","v":{v}}}"#
+        ));
+        h.run(1);
+        let commands = h.commands();
+        assert_eq!(commands.len(), 1);
+        assert!(matches!(
+            commands[0].1,
+            RemoteCommand::SetRoutine { id: None, .. }
+        ));
     }
 
     #[test]
