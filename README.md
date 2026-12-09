@@ -20,13 +20,13 @@
 
 ADBHelper runs AFK Journey actions on an Android device or emulator through ADB. Use individual actions or combine them into a daily routine, with progress counters and graphs in one dashboard.
 
-- **Daily routines:** choose your actions and arrange them with drag and drop.
+- **Daily routines:** choose your actions and arrange them with drag and drop, plus up to 10 custom routines with reward, hero and shop steps.
 - **Automatic navigation:** open supported game modes from the current game menu.
 - **Team selection:** use your current team or suggested formations for supported PvE actions.
 - **Progress tracking:** view attempts, clears, wins, collections, and daily Sweeps separately.
 - **Hero Box:** see all your heroes with ascension and EX weapon level and share them as a picture.
 - **Comp Builder:** plan arena and Dream Realm teams on the board and share them as a picture.
-- **Remote control (optional):** start, stop and watch actions from your phone, end-to-end encrypted. See [Remote control](#remote-control).
+- **Remote control (optional):** start, stop and watch actions and change their settings from your phone, end-to-end encrypted. See [Remote control](#remote-control).
 - **Native Windows app:** installer with all recognition templates and pictures, no console window. Interface available in English and German.
 
 ## Get started
@@ -55,7 +55,7 @@ No Rust installation is needed. Uninstall through **Windows Settings → Apps**;
 | Action | What it does |
 | --- | --- |
 | **Daily** | Runs your chosen actions in a saved order. Open its gear to build the routine. |
-| **AFK Stages** | Pushes normal stages, Season stages, or both. When both are selected, Season runs first. |
+| **AFK Stages** | Pushes normal stages, Season stages, or both. When both are selected, Season runs first. With the normal stages finished, it enters Season stages through the single **Phantimal Challenge** button. If the next suggested team cannot be opened, it reopens the stage and continues (at most twice per stage). |
 | **Season Legend Trial** | Pushes the selected Lightbearer, Wilder, Graveborn, and Mauler towers. Closed towers are skipped. |
 | **Union Campaign** | Pushes available guild campaign floors. Requires guild membership and an unlocked campaign. |
 | **Dura's Trials** | Starts a free battle when the selected stage shows Battle. Optionally uses daily Sweeps when the selected stage shows Sweep. |
@@ -104,6 +104,10 @@ The default routine contains **AFK rewards → Free hourglasses**. Additional co
 
 For Dura's Trials, the selected stage's button determines the action. ADBHelper sets up to **six available daily Sweeps** per batch, verifies the quantity and daily-token cost in the dialog, and checks the counter decrease before counting them. Sweeps use daily attempts only.
 
+### Custom routines
+
+The **My routines** card builds your own routines next to Daily. Click **New routine**, give it a name and add steps from **Rewards**, **Heroes** and **Shop**; battles stay in the Daily. Each routine has its own diamond-hourglass and Emporium budgets. You can keep up to 10 routines; the gear beside a routine edits it, and **Delete routine** removes it after confirmation. Start them from the PC or, with remote control on, from your phone.
+
 ## Scanners
 
 Both scanners are marked **Beta** on the dashboard because they are not yet fully tested. Start either scanner from the dashboard with AFK Journey set to English. ADBHelper saves JSON exports in a new run folder under `%APPDATA%\ADBHelper\scans`. Use **Copy export path** on the action card after the scan.
@@ -133,9 +137,8 @@ Start **Fishing** anywhere in the game world, also in your Homestead. ADBHelper 
 | --- | --- |
 | **Action gear** | PvE teams and attempts, manual-team skipping, Legend Trial towers, Dura Sweep preference, and PvP options, depending on the action. |
 | **Daily gear** | Included actions, execution order, and diamond-hourglass limits. |
+| **My routines gear** | Name, steps, order and purchase budgets of a custom routine. |
 | **Settings page** | Device connection, ADB path, interface language, log files, hero database, app updates, and remote control. |
-
-**Custom routines:** the **My routines** card on the PC lets you build your own routines next to Daily, with the same step list, order and diamond-hourglass limits. Only non-battle steps are allowed, and you can keep up to 10 routines. Start them from the PC or, with remote control on, from your phone.
 
 English is the default interface language. Select **Settings → Language → Deutsch** for German. Action settings, the language choice and the Daily routine are saved between launches. Action controls are read-only while a run is active.
 
