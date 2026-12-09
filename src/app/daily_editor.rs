@@ -76,6 +76,7 @@ impl PlayerApp {
     /// The Daily editor in custom mode: a name, no battles, and Delete.
     /// Every change is saved at once, like the Daily.
     pub(super) fn show_custom_editor(&mut self, context: &egui::Context) {
+        self.sync_custom_editor();
         let Some(mut editor) = self.custom_editor.take() else {
             return;
         };
@@ -157,6 +158,30 @@ impl PlayerApp {
         }
         if !((close || response.should_close()) && editor.may_close(busy)) {
             self.custom_editor = Some(editor);
+        }
+    }
+
+    /// Keeps the open editor in step with the stored routine, which the
+    /// phone may have changed: a deleted routine closes the dialog, and a
+    /// changed one is copied in so the next PC edit does not revert it. An
+    /// invalid name the dialog is holding back stays as typed.
+    pub(super) fn sync_custom_editor(&mut self) {
+        let Some(editor) = self.custom_editor.as_mut() else {
+            return;
+        };
+        let Some(id) = editor.id else {
+            return;
+        };
+        match self.custom_routines.get(id) {
+            None => self.custom_editor = None,
+            Some(stored) => {
+                if editor.error.is_none()
+                    && (stored.name != editor.name || stored.routine != editor.routine)
+                {
+                    editor.name = stored.name.clone();
+                    editor.routine = stored.routine.clone();
+                }
+            }
         }
     }
 
@@ -460,6 +485,7 @@ pub(super) fn scroll_daily_drag(ui: &egui::Ui, viewport: egui::Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::remote::protocol::RemoteCommand;
 
     fn draft(name: &str) -> CustomEditor {
         CustomEditor {
@@ -504,5 +530,72 @@ mod tests {
         app.delete_custom_routine(id);
         assert!(app.custom_routines.get(id).is_none());
         assert_eq!(app.custom_error, None);
+    }
+
+    fn phone_routine(steps: &[&str]) -> crate::remote::settings_msg::RoutineDto {
+        use crate::remote::settings_msg::{DiamondDto, EmporiumDto, RoutineDto};
+        let defaults = Routine::default();
+        RoutineDto {
+            steps: steps.iter().map(|step| (*step).to_string()).collect(),
+            emporium: EmporiumDto::from(&defaults.emporium),
+            diamond: DiamondDto::from(&defaults.diamond_hourglasses),
+        }
+    }
+
+    #[test]
+    fn the_open_editor_follows_a_phone_edit_of_its_routine() {
+        let mut app = PlayerApp::for_tests();
+        let mut editor = draft("Noon");
+        app.save_custom_editor(&mut editor);
+        let id = editor.id.unwrap();
+        app.open_custom_editor(Some(id));
+
+        app.apply_remote_settings(
+            "7F3A",
+            RemoteCommand::SetRoutine {
+                id: Some(id),
+                name: "Noon phone".into(),
+                routine: phone_routine(&["afk_rewards"]),
+            },
+        )
+        .unwrap();
+        app.sync_custom_editor();
+
+        let editor = app.custom_editor.as_ref().expect("still open");
+        assert_eq!(editor.name, "Noon phone");
+        assert_eq!(editor.routine.steps, vec![StageAction::AfkRewards]);
+        assert_eq!(app.custom_routines.get(id).unwrap().name, "Noon phone");
+    }
+
+    #[test]
+    fn the_open_editor_closes_when_the_phone_deletes_its_routine() {
+        let mut app = PlayerApp::for_tests();
+        let mut editor = draft("Dusk");
+        app.save_custom_editor(&mut editor);
+        let id = editor.id.unwrap();
+        app.open_custom_editor(Some(id));
+
+        app.apply_remote_settings("7F3A", RemoteCommand::DeleteRoutine(id))
+            .unwrap();
+        app.sync_custom_editor();
+
+        assert!(app.custom_editor.is_none());
+    }
+
+    #[test]
+    fn a_held_back_invalid_name_is_not_overwritten_by_the_sync() {
+        let mut app = PlayerApp::for_tests();
+        let mut editor = draft("Dawn");
+        app.save_custom_editor(&mut editor);
+        let id = editor.id.unwrap();
+        editor.name = "  ".into();
+        app.save_custom_editor(&mut editor);
+        assert!(editor.error.is_some());
+        app.custom_editor = Some(editor);
+
+        app.sync_custom_editor();
+
+        assert_eq!(app.custom_editor.as_ref().unwrap().name, "  ");
+        assert_eq!(app.custom_routines.get(id).unwrap().name, "Dawn");
     }
 }
