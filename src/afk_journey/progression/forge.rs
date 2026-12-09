@@ -8,8 +8,10 @@ use crate::afk_journey::error::ActionError;
 
 /// A class has six items; two extra rounds cover a slow screen.
 const FORGE_ROUNDS: usize = 8;
-/// The X in the top right corner of the forge dialog.
-const DIALOG_CLOSE: Point = (962, 710);
+/// The X in the top right corner of the forge dialog, just above the
+/// "Forgeable" heading. The dialog grows with the item's stat count.
+const DIALOG_CLOSE_X: u32 = 962;
+const DIALOG_CLOSE_ABOVE_HEADING: u32 = 18;
 /// "Forge" labels below the six item cards of a class.
 const ITEM_LABELS_Y: std::ops::Range<u32> = 1460..1540;
 
@@ -28,15 +30,26 @@ fn recycle_button(screen: &Screen) -> Option<Point> {
         .map(|line| line.center())
 }
 
-fn forge_dialog(screen: &Screen) -> bool {
+/// The "Forgeable" heading of the forge dialog; its height depends on how
+/// many stats the item has (two for a weapon, four for a helmet).
+fn forgeable_heading(screen: &Screen) -> Option<Point> {
     screen
-        .line(500..1000, 680..780, |value| value == "forgeable")
-        .is_some()
+        .line(500..1000, 520..820, |value| value == "forgeable")
+        .map(|line| line.center())
+}
+
+fn forge_dialog(screen: &Screen) -> bool {
+    forgeable_heading(screen).is_some()
+}
+
+fn dialog_close(screen: &Screen) -> Option<Point> {
+    forgeable_heading(screen)
+        .map(|(_, y)| (DIALOG_CLOSE_X, y.saturating_sub(DIALOG_CLOSE_ABOVE_HEADING)))
 }
 
 fn dialog_forge_button(screen: &Screen) -> Option<Point> {
     screen
-        .line(500..1000, 1240..1350, |value| value == "forge")
+        .line(500..1000, 1150..1400, |value| value == "forge")
         .map(|line| line.center())
 }
 
@@ -91,13 +104,24 @@ pub(super) fn forge(
             .wait_for(|frame| equipment_class(frame, class))?
             .ok_or_else(|| tr!("hall-the-equipment-class-could-not-be").to_owned())?;
         let detail = recycle(driver, detail, class, log)?;
-        forge_class(driver, progress, detail, class, log)?;
-        driver.back()?;
-        screen = driver
-            .wait_for(equipment_overview)?
-            .ok_or_else(|| tr!("hall-could-not-return-to-the-equipment").to_owned())?;
+        let detail = forge_class(driver, progress, detail, class, log)?;
+        // Forging replaces items; the replaced ones wait in Recycle again.
+        recycle(driver, detail, class, log)?;
+        screen = back_to_overview(driver)?;
     }
     Ok(())
+}
+
+/// After forging and equipping, one Back can stay in the class view, so it
+/// presses Back up to three times.
+fn back_to_overview(driver: &Driver<'_>) -> Result<Screen, ActionError> {
+    for _ in 0..3 {
+        driver.back()?;
+        if let Some(screen) = driver.wait_for(equipment_overview)? {
+            return Ok(screen);
+        }
+    }
+    Err(tr!("hall-could-not-return-to-the-equipment").into())
 }
 
 /// Recycles all old equipment when the class view offers it. The recycle list
@@ -137,10 +161,10 @@ fn forge_class(
     mut detail: Screen,
     class: &str,
     log: &mut impl FnMut(String),
-) -> Result<(), ActionError> {
+) -> Result<Screen, ActionError> {
     for _ in 0..FORGE_ROUNDS {
         let Some(item) = forgeable_item(&detail) else {
-            return Ok(());
+            return Ok(detail);
         };
         driver.tap(&detail, item)?;
         let dialog = driver
@@ -154,13 +178,12 @@ fn forge_class(
             // No result screen: the game refused, usually for lack of gold or crystals.
             log(tr!("forge-not-enough-materials", class = class));
             let screen = driver.read()?;
-            if forge_dialog(&screen) {
-                driver.tap(&screen, DIALOG_CLOSE)?;
+            if let Some(close) = dialog_close(&screen) {
+                driver.tap(&screen, close)?;
             }
-            driver
+            return driver
                 .wait_for(|frame| equipment_class(frame, class) && !forge_dialog(frame))?
-                .ok_or_else(|| tr!("hall-the-equipment-class-could-not-be").to_owned())?;
-            return Ok(());
+                .ok_or_else(|| tr!("hall-the-equipment-class-could-not-be").into());
         };
         let equip = equip_button(&success).expect("checked by wait_for");
         driver.tap(&success, equip)?;
@@ -169,7 +192,7 @@ fn forge_class(
             .ok_or_else(|| tr!("forge-could-not-return-after-forging").to_owned())?;
         progress.completed();
     }
-    Ok(())
+    Ok(detail)
 }
 
 #[cfg(test)]
@@ -201,6 +224,16 @@ mod tests {
         let dialog = capture("forge_dialog");
         assert!(forge_dialog(&dialog));
         assert!(dialog_forge_button(&dialog).is_some());
+        assert_eq!(dialog_close(&dialog).map(|(x, _)| x), Some(DIALOG_CLOSE_X));
+        let (_, close_y) = dialog_close(&dialog).unwrap();
+        assert!((690..730).contains(&close_y), "{close_y}");
+
+        // A helmet has four stats, so its dialog starts about 100 px higher.
+        let tall = capture("forge_dialog_tall");
+        assert!(forge_dialog(&tall));
+        assert!(dialog_forge_button(&tall).is_some());
+        let (_, close_y) = dialog_close(&tall).unwrap();
+        assert!((585..625).contains(&close_y), "{close_y}");
 
         let animation = capture("forge_animation");
         assert!(!forge_success(&animation));
@@ -212,6 +245,12 @@ mod tests {
         let list = capture("forge_recycle_screen");
         assert!(recycle_screen(&list));
         assert!(recycle_confirm(&list).is_some());
+
+        // Forging replaced two items; they now wait in Recycle.
+        let forged = capture("forge_class_after_forging");
+        assert!(equipment_class(&forged, "warrior"));
+        assert!(forgeable_item(&forged).is_none());
+        assert!(recycle_button(&forged).is_some());
 
         assert!(obtained_close(&capture("forge_obtained")).is_some());
         assert!(obtained_close(&class).is_none());

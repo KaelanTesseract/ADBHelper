@@ -280,3 +280,22 @@ fn connected_emulator_progression_previews() {
     hall::preview(&driver, log).unwrap();
     shop::preview(&driver, log).unwrap();
 }
+
+#[test]
+#[ignore = "forges and recycles equipment on a connected AFK Journey device"]
+fn connected_emulator_forge_equipment() {
+    let serial = std::env::var("ADBHELPER_TEST_SERIAL").unwrap();
+    let cancelled = AtomicBool::new(false);
+    let mut state = RunState::default();
+    let forged = run(
+        &serial,
+        GameMode::ForgeEquipment,
+        EmporiumSettings::default(),
+        &mut state,
+        &cancelled,
+        &mut |message| println!("{message}"),
+        &mut |event| println!("{event:?}"),
+    )
+    .unwrap();
+    println!("forged {forged} items");
+}
