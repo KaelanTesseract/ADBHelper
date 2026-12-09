@@ -197,7 +197,10 @@ impl PlayerApp {
         self.log(match source {
             StopSource::Pc => tr!(
                 "app-dashboard-stop-requested-for-label",
-                label = action.label()
+                label = self
+                    .running_routine
+                    .and_then(|id| self.custom_routines.get(id))
+                    .map_or(action.label(), |custom| custom.name.as_str())
             ),
             StopSource::Phone { dev } => tr!("remote-stop-from-phone", dev = dev),
         });

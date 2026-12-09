@@ -147,22 +147,27 @@ impl PlayerApp {
                 });
             });
         if delete && !busy {
-            // A failed delete is shown on the card: the dialog has nothing left to edit.
             if let Some(id) = editor.id {
-                self.custom_routines_error = self
-                    .custom_routines
-                    .remove(id)
-                    .and_then(|()| self.custom_routines.save())
-                    .err();
+                self.delete_custom_routine(id);
             }
             return;
         }
         if !busy && (editor.name.clone(), editor.routine.clone()) != previous {
             self.save_custom_editor(&mut editor);
         }
-        if !(close || response.should_close()) {
+        if !((close || response.should_close()) && editor.may_close(busy)) {
             self.custom_editor = Some(editor);
         }
+    }
+
+    /// Deletes the routine `id` and its row error. A failed delete is shown
+    /// on the card: the dialog has nothing left to edit.
+    fn delete_custom_routine(&mut self, id: u32) {
+        let removed = self.custom_routines.remove(id);
+        if removed.is_ok() {
+            self.custom_error = self.custom_error.take().filter(|(failed, _)| *failed != id);
+        }
+        self.custom_routines_error = removed.and_then(|()| self.custom_routines.save()).err();
     }
 
     /// Creates or replaces the edited routine and writes the file. A rejected
@@ -191,6 +196,15 @@ pub(super) struct CustomEditor {
     pub(super) routine: Routine,
     pub(super) error: Option<String>,
     pub(super) confirm_delete: bool,
+}
+
+impl CustomEditor {
+    /// Close keeps the dialog open while an invalid name holds back the
+    /// edits; the error line says why. While busy the name cannot be fixed,
+    /// so the dialog closes rather than block Stop behind it.
+    pub(super) fn may_close(&self, busy: bool) -> bool {
+        busy || self.error.is_none() || custom_routine::clean_name(&self.name).is_ok()
+    }
 }
 
 /// The two columns of the routine editor: available actions and the steps
@@ -441,4 +455,54 @@ pub(super) fn scroll_daily_drag(ui: &egui::Ui, viewport: egui::Rect) {
         egui::style::ScrollAnimation::none(),
     );
     context.request_repaint();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn draft(name: &str) -> CustomEditor {
+        CustomEditor {
+            id: None,
+            name: name.into(),
+            routine: Routine {
+                steps: vec![StageAction::MailRewards],
+                ..Routine::default()
+            },
+            error: None,
+            confirm_delete: false,
+        }
+    }
+
+    #[test]
+    fn an_empty_name_is_not_saved_and_keeps_the_dialog_open() {
+        let mut app = PlayerApp::for_tests();
+        let mut editor = draft("  ");
+        app.save_custom_editor(&mut editor);
+        assert!(app.custom_routines.list().is_empty());
+        assert_eq!(editor.id, None);
+        assert!(editor.error.is_some());
+        assert!(!editor.may_close(false), "unsaved edits would be lost");
+        // A running action blocks the name field, so the dialog may close.
+        assert!(editor.may_close(true));
+
+        editor.name = "Morning".into();
+        app.save_custom_editor(&mut editor);
+        assert_eq!(editor.error, None);
+        let id = editor.id.expect("saved");
+        assert_eq!(app.custom_routines.get(id).unwrap().name, "Morning");
+        assert!(editor.may_close(false));
+    }
+
+    #[test]
+    fn deleting_a_routine_clears_its_row_error() {
+        let mut app = PlayerApp::for_tests();
+        let mut editor = draft("Evening");
+        app.save_custom_editor(&mut editor);
+        let id = editor.id.unwrap();
+        app.custom_error = Some((id, "no mail".into()));
+        app.delete_custom_routine(id);
+        assert!(app.custom_routines.get(id).is_none());
+        assert_eq!(app.custom_error, None);
+    }
 }

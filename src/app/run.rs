@@ -598,6 +598,23 @@ mod tests {
     }
 
     #[test]
+    fn stopping_a_custom_run_names_the_routine() {
+        let (mut app, id) = app_with_routine(vec![StageAction::MailRewards]);
+        app.busy = true;
+        app.stage_cancel = Some(Arc::new(AtomicBool::new(false)));
+        app.active_action = Some(StageAction::Daily);
+        app.running_routine = Some(id);
+        app.request_stop(remote_bridge::StopSource::Pc).unwrap();
+        assert_eq!(
+            app.logs.back(),
+            Some(&tr!(
+                "app-dashboard-stop-requested-for-label",
+                label = "Morning"
+            ))
+        );
+    }
+
+    #[test]
     fn only_stop_and_a_failed_recovery_are_fatal_for_a_daily() {
         assert!(matches!(
             step_error(ActionError::Cancelled),
