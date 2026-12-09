@@ -380,33 +380,32 @@ mod tests {
 
     #[test]
     fn worst_case_settings_message_fits() {
-        let all: Vec<Action> = serde_json::from_str(
-            &serde_json::to_string(
-                &crate::routine::DailyCategory::ALL
-                    .iter()
-                    .flat_map(|c| c.actions().iter().copied())
-                    .collect::<Vec<_>>(),
-            )
-            .unwrap(),
-        )
-        .unwrap();
+        let all: Vec<Action> = crate::routine::DailyCategory::ALL
+            .iter()
+            .flat_map(|c| c.actions().iter().copied())
+            .collect();
+        let step_id = |a: &Action| {
+            serde_json::to_value(a)
+                .unwrap()
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
         let allowed: Vec<String> = all
             .iter()
             .filter(|a| custom_routine_allows(**a))
-            .map(|a| {
-                serde_json::to_value(a)
-                    .unwrap()
-                    .as_str()
-                    .unwrap()
-                    .to_string()
-            })
+            .map(step_id)
             .collect();
         assert!(!allowed.is_empty());
+        // The real Daily may hold every action, battles included.
+        let every: Vec<String> = all.iter().map(step_id).collect();
+        let daily = dto(&every.iter().map(String::as_str).collect::<Vec<_>>());
         let full = dto(&allowed.iter().map(String::as_str).collect::<Vec<_>>());
-        let name = "ä".repeat(30);
-        let routines = (1..=10u32)
-            .map(|id| RoutineEntry {
-                id,
+        // Four-byte characters: the longest name the PC accepts (30 chars).
+        let name = "\u{1F600}".repeat(crate::custom_routine::MAX_NAME_CHARS);
+        let routines = (0..crate::custom_routine::MAX_ROUTINES as u32)
+            .map(|i| RoutineEntry {
+                id: u32::MAX - i,
                 name: name.clone(),
                 steps: full.steps.clone(),
                 emporium: full.emporium,
@@ -417,11 +416,7 @@ mod tests {
         let catalog = all
             .iter()
             .map(|a| {
-                let id = serde_json::to_value(a)
-                    .unwrap()
-                    .as_str()
-                    .unwrap()
-                    .to_string();
+                let id = step_id(a);
                 CatalogEntry {
                     custom: custom_routine_allows(*a),
                     label: long_label.into(),
@@ -458,7 +453,7 @@ mod tests {
             rev: u64::MAX,
             busy: true,
             actions,
-            daily: full,
+            daily,
             routines,
             catalog,
         };

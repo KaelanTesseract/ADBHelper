@@ -747,4 +747,31 @@ mod tests {
         .unwrap();
         assert!(!g.accept(&set, t0));
     }
+
+    #[test]
+    fn state_changing_settings_commands_without_ch_are_not_accepted() {
+        let t0 = Instant::now();
+        let mut g = ReplayGuard::new();
+        let routine = format!(r#","v":{ROUTINE_V}"#);
+        let daily = format!(r#","v":{}"#, ROUTINE_V.replace(r#""name":"Mine","#, ""));
+        let cases = [
+            (
+                "set_action",
+                r#","a":"arena","v":{"attempts":3,"claim_free":true}"#.to_string(),
+            ),
+            ("set_daily", daily),
+            ("set_routine", routine),
+            ("delete_routine", r#","rid":1"#.to_string()),
+            ("start_routine", r#","rid":1"#.to_string()),
+        ];
+        for (t, extra) in cases {
+            let raw = String::from_utf8(settings_cmd(t, &extra))
+                .unwrap()
+                .replace(r#""ch":"x","#, "");
+            assert!(!raw.contains(r#""ch""#));
+            let inc = parse_incoming(raw.as_bytes()).unwrap();
+            assert_eq!(inc.challenge, None, "{t}");
+            assert!(!g.accept(&inc, t0), "{t}");
+        }
+    }
 }
