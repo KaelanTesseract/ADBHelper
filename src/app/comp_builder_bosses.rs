@@ -205,7 +205,7 @@ impl CompBuilder {
                     .max_height(600.0)
                     .show(ui, |ui| {
                         for skill in &skills {
-                            show_skill(ui, skill);
+                            show_skill(ui, skill, None);
                         }
                         if let Some(credit) = credit {
                             ui.label(

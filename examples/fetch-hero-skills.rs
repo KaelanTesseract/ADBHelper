@@ -1,7 +1,8 @@
 //! Release build only: reads every hero's skills (and base stats) from
 //! gacha.gg and writes `<out>/data/hero-skills.json` for the picture
-//! package. Used with written permission from gacha.gg (2026-11-28); the
-//! app never downloads this itself.
+//! package, and every skill icon once to `<out>/comp/skills/`. Used with
+//! written permission from gacha.gg (2026-11-28); the app never downloads
+//! this itself.
 //!
 //! ```powershell
 //! cargo run --release --locked --example fetch-hero-skills -- target/assets
@@ -10,12 +11,15 @@
 #[path = "../src/afk_journey/progression/hero_skills_web.rs"]
 mod hero_skills_web;
 
-use hero_skills_web::{gacha_slug, list_slugs, parse_hero_page, WebSkills};
+use hero_skills_web::{gacha_slug, icon_file, list_slugs, parse_hero_page, WebSkills};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
 const BASE: &str = "https://www.gacha.gg/afk-journey/characters";
+/// Skill icons are only downloaded from here.
+const SITE: &str = "https://www.gacha.gg";
 const USER_AGENT: &str = "ADBHelper-release-build";
 /// Pause between two page requests.
 const DELAY: Duration = Duration::from_millis(300);
@@ -74,6 +78,51 @@ fn run() -> Result<(), String> {
         fetched: today(),
         ..WebSkills::default()
     };
+    // Page address -> package path; heroes share many icons.
+    let mut icons: HashMap<String, Option<String>> = HashMap::new();
+    let fetch_icon = |src: &str| -> Option<String> {
+        let relative = icon_file(src)?;
+        let url = if src.starts_with("https://") {
+            src.to_owned()
+        } else {
+            format!("{SITE}{src}")
+        };
+        if !url.starts_with(&format!("{SITE}/")) {
+            eprintln!("{url}: not gacha.gg, skipped");
+            return None;
+        }
+        std::thread::sleep(DELAY);
+        let bytes = agent
+            .get(&url)
+            .call()
+            .map_err(|e| e.to_string())
+            .and_then(|mut response| {
+                response
+                    .body_mut()
+                    .with_config()
+                    .limit(2 * 1024 * 1024)
+                    .read_to_vec()
+                    .map_err(|e| e.to_string())
+            });
+        match bytes {
+            Ok(bytes) if is_image(&bytes) => {
+                let target = out.join(&relative);
+                std::fs::create_dir_all(target.parent()?).ok()?;
+                std::fs::write(&target, &bytes)
+                    .map_err(|e| eprintln!("{}: {e}", target.display()))
+                    .ok()?;
+                Some(relative)
+            }
+            Ok(_) => {
+                eprintln!("{url}: not a picture");
+                None
+            }
+            Err(error) => {
+                eprintln!("{url}: {error}");
+                None
+            }
+        }
+    };
     for id in ids {
         let Some(slug) = gacha_slug(&id, &slugs) else {
             eprintln!("{id}: no gacha.gg page");
@@ -83,7 +132,15 @@ fn run() -> Result<(), String> {
         std::thread::sleep(DELAY);
         let parsed = get(&format!("{BASE}/{slug}")).and_then(|html| parse_hero_page(&html));
         match parsed {
-            Ok(hero) => {
+            Ok(mut hero) => {
+                for skill in &mut hero.skills {
+                    skill.icon = skill.icon.take().and_then(|src| {
+                        icons
+                            .entry(src.clone())
+                            .or_insert_with(|| fetch_icon(&src))
+                            .clone()
+                    });
+                }
                 println!("{id} <- {slug}: {} skills", hero.skills.len());
                 file.heroes.insert(id, hero);
             }
@@ -98,12 +155,18 @@ fn run() -> Result<(), String> {
     let json = serde_json::to_vec_pretty(&file).map_err(|e| e.to_string())?;
     std::fs::write(&target, json).map_err(|e| format!("{}: {e}", target.display()))?;
     println!(
-        "{} heroes with skills, {} missing -> {}",
+        "{} heroes with skills, {} missing, {} skill icons -> {}",
         file.heroes.len(),
         file.missing.len(),
+        icons.values().flatten().count(),
         target.display()
     );
     Ok(())
+}
+
+fn is_image(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+        || (bytes.len() > 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP")
 }
 
 /// Today in UTC as "YYYY-MM-DD".

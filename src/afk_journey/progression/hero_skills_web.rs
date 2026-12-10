@@ -46,6 +46,24 @@ pub struct WebSkill {
     pub unlock: Option<String>,
     pub text: String,
     pub levels: Vec<WebSkillLevel>,
+    /// The icon: its gacha.gg address while the page is read, then its path
+    /// in the picture package (`comp/skills/<name>.png`); `None` without one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+}
+
+/// Where the picture package keeps the icon of page address `src`: its file
+/// name without the hash, as `.png` (the bytes stay WebP; the app opens
+/// pictures by their content). `None` for an odd address.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn icon_file(src: &str) -> Option<String> {
+    let name = src.rsplit('/').next()?;
+    let stem = name.split('.').next()?;
+    let plain = !stem.is_empty()
+        && stem
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    plain.then(|| format!("comp/skills/{stem}.png"))
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -172,6 +190,12 @@ fn skill_of(node: &Node) -> Option<WebSkill> {
             .find(&|n| n.has_class("afk-j-skill-text"))
             .map(Node::text)
             .unwrap_or_default(),
+        icon: node
+            .find(&|n| n.has_class("afk-j-skill-head"))
+            .and_then(|head| head.find(&|n| n.tag == "img"))
+            .and_then(|img| img.attr("src"))
+            .filter(|src| !src.trim().is_empty())
+            .map(str::to_owned),
         ..WebSkill::default()
     };
     let mut chips = Vec::new();
@@ -706,6 +730,32 @@ mod tests {
             assert_eq!(gacha_slug(id, &slugs).as_deref(), Some(slug), "{id}");
         }
         assert_eq!(gacha_slug("nobody", &slugs), None);
+    }
+
+    #[test]
+    fn a_skill_brings_its_icon_address() {
+        let hero = parse_hero_page(PAGE).unwrap();
+        assert_eq!(
+            skill(&hero, "ult").icon.as_deref(),
+            Some("/img/afk-journey/dm/skills/icon_skill_hero_vampire.89c02897.webp")
+        );
+        assert_eq!(skill(&hero, "s1").icon, None);
+    }
+
+    #[test]
+    fn an_icon_is_stored_by_its_name_without_the_hash() {
+        assert_eq!(
+            icon_file("/img/afk-journey/dm/skills/icon_skill_hero_vampire.89c02897.webp")
+                .as_deref(),
+            Some("comp/skills/icon_skill_hero_vampire.png")
+        );
+        assert_eq!(
+            icon_file("/img/skills/icon_skill_common_cleanse.webp").as_deref(),
+            Some("comp/skills/icon_skill_common_cleanse.png")
+        );
+        assert_eq!(icon_file("/img/skills/.webp"), None);
+        assert_eq!(icon_file("/img/skills/a b.webp"), None);
+        assert_eq!(icon_file(""), None);
     }
 
     #[test]

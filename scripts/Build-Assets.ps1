@@ -3,7 +3,7 @@
 # hero skills and the Dream Realm bosses from gacha.gg (plus the bosses only
 # Yaphalla lists, with their hex pictures). Only the release build
 # downloads them; users get them with the installer or the tar.
-# Layout: portraits/, factions/, classes/, comp/artifacts/, comp/units/, hexes/heroes/, hexes/units/, comp/bosses/, data/hero-skills.json, data/bosses.json, assets.json
+# Layout: portraits/, factions/, classes/, comp/artifacts/, comp/units/, hexes/heroes/, hexes/units/, comp/bosses/, comp/skills/, data/hero-skills.json, data/bosses.json, assets.json
 param(
     [string]$Destination = 'target/assets',
     [Parameter(Mandatory = $true)][string]$Version
@@ -57,7 +57,7 @@ foreach ($group in 'artifacts', 'units') {
 }
 
 # Hero skills and base stats from gacha.gg (written permission, see
-# THIRD_PARTY.md): data/hero-skills.json.
+# THIRD_PARTY.md): data/hero-skills.json and the skill icons in comp/skills/.
 cargo run --release --locked --example fetch-hero-skills -- $Destination
 if ($LASTEXITCODE -ne 0) { throw 'fetch-hero-skills failed.' }
 $skills = Get-Content -LiteralPath (Join-Path $Destination 'data/hero-skills.json') -Raw | ConvertFrom-Json

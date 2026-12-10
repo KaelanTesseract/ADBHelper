@@ -144,6 +144,9 @@ pub struct Skill {
     pub text: String,
     /// "game", "afjk-characters" or "gacha.gg".
     pub source: String,
+    /// Path of the skill's icon in the picture package (gacha.gg).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -423,6 +426,9 @@ impl HeroDatabase {
                 target.energy = skill.energy.or(target.energy);
                 if skill.unlock.is_some() {
                     target.unlock.clone_from(&skill.unlock);
+                }
+                if skill.icon.is_some() {
+                    target.icon.clone_from(&skill.icon);
                 }
                 if !skill.levels.is_empty() {
                     target.levels = skill
@@ -890,6 +896,7 @@ mod tests {
                             unlock: Some("Unlocks at Level 71".into()),
                             text: "Shoots two beams.".into(),
                         }],
+                        icon: Some("comp/skills/icon_skill_zoltraak.png".into()),
                         ..WebSkill::default()
                     },
                     WebSkill {
@@ -923,6 +930,10 @@ mod tests {
         assert_eq!(s1.levels[0].text, "Shoots two beams.");
         assert_eq!(s1.levels[0].unlock.as_deref(), Some("Unlocks at Level 71"));
         assert_eq!(s1.source, "gacha.gg");
+        assert_eq!(
+            s1.icon.as_deref(),
+            Some("comp/skills/icon_skill_zoltraak.png")
+        );
         // Game-read values stay where the web has none.
         assert_eq!(s1.level, Some(3));
         assert_eq!(s1.range.as_deref(), Some("5 tiles"));

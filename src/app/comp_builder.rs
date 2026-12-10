@@ -95,7 +95,8 @@ pub(super) struct CompBuilder {
     pub(super) faction: Option<String>,
     pub(super) class: Option<String>,
     pub(super) search: String,
-    /// Pictures by `unit_key`, `faction:<name>` and `class:<name>`. Filled
+    /// Pictures by `unit_key`, `faction:<name>`, `class:<name>` and
+    /// `skill:<path>`. Filled
     /// when the tab opens, never per frame.
     pub(super) textures: HashMap<String, egui::TextureHandle>,
     pub(super) message: Option<String>,
@@ -304,6 +305,20 @@ impl CompBuilder {
             })
             .collect();
         sort_units(&mut self.others);
+        for path in db
+            .heroes
+            .values()
+            .flat_map(|h| h.skills.iter().filter_map(|s| s.icon.as_deref()))
+        {
+            let key = skill_icon_key(path);
+            if self.textures.contains_key(&key) {
+                continue;
+            }
+            if let Some(image) = crate::assets::open_found(path) {
+                self.textures
+                    .insert(key.clone(), texture(context, &key, image));
+            }
+        }
         for (id, hero) in &db.heroes {
             let key = unit_key(&UnitId::Hero(id.clone()));
             if self.textures.contains_key(&key) {
@@ -911,7 +926,11 @@ impl CompBuilder {
                             .max_height(600.0)
                             .show(ui, |ui| {
                                 for skill in skills {
-                                    show_skill(ui, skill);
+                                    let icon = skill
+                                        .icon
+                                        .as_deref()
+                                        .and_then(|path| self.textures.get(&skill_icon_key(path)));
+                                    show_skill(ui, skill, icon);
                                 }
                                 if skills.iter().any(|s| s.source == "gacha.gg") {
                                     ui.label(
@@ -1032,9 +1051,17 @@ impl PlayerApp {
     }
 }
 
-/// One skill: slot and name, cooldowns and unlock, its text, then every
-/// level with its unlock.
-pub(super) fn show_skill(ui: &mut egui::Ui, skill: &Skill) {
+/// Texture key of a skill icon by its package path.
+fn skill_icon_key(path: &str) -> String {
+    format!("skill:{path}")
+}
+
+/// Edge of a skill icon left of the skill name.
+const SKILL_ICON: f32 = 32.0;
+
+/// One skill: its icon (when there is one), slot and name, cooldowns and
+/// unlock, its text, then every level with its unlock.
+pub(super) fn show_skill(ui: &mut egui::Ui, skill: &Skill, icon: Option<&egui::TextureHandle>) {
     let slot = slot_label(&skill.slot);
     egui::Frame::new()
         .fill(ColorTokens::BG_FIELD)
@@ -1044,6 +1071,12 @@ pub(super) fn show_skill(ui: &mut egui::Ui, skill: &Skill) {
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
+                if let Some(icon) = icon {
+                    ui.add(
+                        egui::Image::new(icon)
+                            .fit_to_exact_size(egui::vec2(SKILL_ICON, SKILL_ICON)),
+                    );
+                }
                 badge(ui, &slot, slot_color(&skill.slot), true);
                 if !skill.name.trim().is_empty() {
                     ui.label(

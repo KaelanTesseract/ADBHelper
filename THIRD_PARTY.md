@@ -121,13 +121,16 @@ reads them (`examples/fetch-bosses.rs`) and ships them as part of
 ## Hero skills and bosses (gacha.gg)
 
 The hero skills in the Comp Builder's skill window (names, cooldowns, unlocks,
-descriptions and every skill level) and the base stats per ascension come from
+descriptions, every skill level and the skill icons) and the base stats per
+ascension come from
 [gacha.gg](https://www.gacha.gg), used with written permission from gacha.gg
 (no conditions, 2026-11-28). The game texts belong to the game's publisher.
 The data is not stored in the repository: only the release build reads the
 hero pages (`examples/fetch-hero-skills.rs`, run by
-`scripts/Build-Assets.ps1`) and ships the result as `data/hero-skills.json` in
-`ADBHelper-Assets.tar` and the installer. The app itself never downloads it.
+`scripts/Build-Assets.ps1`) and ships the result as `data/hero-skills.json`
+and the skill icons in `comp/skills/` in `ADBHelper-Assets.tar` and the
+installer. The icons belong to the game's publisher. The app itself never
+downloads them.
 
 The Dream Realm bosses of the Comp Builder (boss names, their groups and the
 boss pictures) also come from gacha.gg, with the same written permission
