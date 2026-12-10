@@ -36,7 +36,9 @@ wants the same in ADBHelper, to recognise skills at a glance.
   downloaded once; the file name is the page name without the hash.
 - Only `https://www.gacha.gg/` addresses are downloaded.
 - `hero_db::Skill` gets `icon: Option<String>`, filled by `merge_web_skills`.
-- The skill window loads each icon once as a texture (key `skill:<path>`) and
-  draws it about 32 px tall left of the slot badge.
+- The skill window loads each icon once as a texture (key `skill:<path>`),
+  cut into a hexagon with a warm rim like on gacha.gg (the icons are grey and
+  would look flat as squares), and
+  draws it about 36 px tall left of the slot badge.
 - Visible to users only after the next release (new picture package).
 - THIRD_PARTY.md names the skill icons next to the boss pictures.

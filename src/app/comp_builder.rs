@@ -316,7 +316,7 @@ impl CompBuilder {
             }
             if let Some(image) = crate::assets::open_found(path) {
                 self.textures
-                    .insert(key.clone(), texture(context, &key, image));
+                    .insert(key.clone(), texture(context, &key, hex_icon(&image)));
             }
         }
         for (id, hero) in &db.heroes {
@@ -1056,8 +1056,48 @@ fn skill_icon_key(path: &str) -> String {
     format!("skill:{path}")
 }
 
-/// Edge of a skill icon left of the skill name.
-const SKILL_ICON: f32 = 32.0;
+/// Height of a skill icon left of the skill name; its hex is a bit narrower.
+const SKILL_ICON: f32 = 36.0;
+
+/// Size of the hex a skill icon is drawn into, and its border.
+const HEX_ICON_WIDTH: u32 = 60;
+const HEX_ICON_HEIGHT: u32 = 66;
+const HEX_ICON_BORDER: u32 = 3;
+/// Border colour of the hex, as gacha.gg frames skill icons.
+const HEX_ICON_RIM: image::Rgba<u8> = image::Rgba([126, 104, 82, 255]);
+
+/// Whether (`x`, `y`) lies in the pointy-top hexagon filling `width` x
+/// `height` (corners at the middle of the top and bottom edges).
+fn in_hex(x: f32, y: f32, width: f32, height: f32) -> bool {
+    if !(0.0..=width).contains(&x) || !(0.0..=height).contains(&y) {
+        return false;
+    }
+    let off_middle = (x / width - 0.5).abs();
+    let v = y / height;
+    v >= 0.5 * off_middle && v <= 1.0 - 0.5 * off_middle
+}
+
+/// The skill icon `image` (a grey square from the game) cut into a hexagon
+/// with a warm rim, like the skill icons in the game and on gacha.gg.
+fn hex_icon(image: &image::RgbaImage) -> image::RgbaImage {
+    let (w, h, b) = (HEX_ICON_WIDTH, HEX_ICON_HEIGHT, HEX_ICON_BORDER);
+    let inner = image::DynamicImage::ImageRgba8(image.clone())
+        .resize_to_fill(w - 2 * b, h - 2 * b, image::imageops::FilterType::Triangle)
+        .to_rgba8();
+    let mut out = image::RgbaImage::new(w, h);
+    for (x, y, pixel) in out.enumerate_pixels_mut() {
+        let (cx, cy) = (x as f32 + 0.5, y as f32 + 0.5);
+        let (iw, ih) = ((w - 2 * b) as f32, (h - 2 * b) as f32);
+        if in_hex(cx - b as f32, cy - b as f32, iw, ih) {
+            let mut icon = *inner.get_pixel(x - b, y - b);
+            icon[3] = 255;
+            *pixel = icon;
+        } else if in_hex(cx, cy, w as f32, h as f32) {
+            *pixel = HEX_ICON_RIM;
+        }
+    }
+    out
+}
 
 /// One skill: its icon (when there is one), slot and name, cooldowns and
 /// unlock, its text, then every level with its unlock.
@@ -1072,10 +1112,10 @@ pub(super) fn show_skill(ui: &mut egui::Ui, skill: &Skill, icon: Option<&egui::T
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 if let Some(icon) = icon {
-                    ui.add(
-                        egui::Image::new(icon)
-                            .fit_to_exact_size(egui::vec2(SKILL_ICON, SKILL_ICON)),
-                    );
+                    ui.add(egui::Image::new(icon).fit_to_exact_size(egui::vec2(
+                        SKILL_ICON * HEX_ICON_WIDTH as f32 / HEX_ICON_HEIGHT as f32,
+                        SKILL_ICON,
+                    )));
                 }
                 badge(ui, &slot, slot_color(&skill.slot), true);
                 if !skill.name.trim().is_empty() {
@@ -1261,6 +1301,32 @@ fn unlock_condition(unlock: &str) -> &str {
     trimmed
         .strip_prefix("Unlocks at")
         .map_or(trimmed, str::trim_start)
+}
+
+#[cfg(test)]
+mod skill_icon_tests {
+    use super::*;
+
+    #[test]
+    fn a_skill_icon_becomes_a_framed_hexagon() {
+        let grey = image::RgbaImage::from_pixel(332, 352, image::Rgba([90, 90, 90, 255]));
+        let hex = hex_icon(&grey);
+        assert_eq!(hex.dimensions(), (HEX_ICON_WIDTH, HEX_ICON_HEIGHT));
+        // Corners stay clear, the middle shows the icon, the edge the rim.
+        assert_eq!(hex.get_pixel(0, 0)[3], 0);
+        assert_eq!(hex.get_pixel(HEX_ICON_WIDTH - 1, HEX_ICON_HEIGHT - 1)[3], 0);
+        assert_eq!(*hex.get_pixel(30, 33), image::Rgba([90, 90, 90, 255]));
+        assert_eq!(*hex.get_pixel(30, 1), HEX_ICON_RIM);
+        assert_eq!(*hex.get_pixel(0, 33), HEX_ICON_RIM);
+    }
+
+    #[test]
+    fn the_hex_has_its_corners_at_top_and_bottom() {
+        assert!(in_hex(50.0, 1.0, 100.0, 100.0));
+        assert!(!in_hex(5.0, 5.0, 100.0, 100.0));
+        assert!(in_hex(1.0, 50.0, 100.0, 100.0));
+        assert!(!in_hex(101.0, 50.0, 100.0, 100.0));
+    }
 }
 
 #[cfg(test)]
