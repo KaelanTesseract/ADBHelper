@@ -223,6 +223,11 @@ fn text_in(screen: &Screen, x: Range<u32>, y: Range<u32>) -> String {
 /// The card font makes OCR read "10K" as "IOK": letters that look like
 /// digits become those digits; the K/M suffix stays.
 fn ocr_digits(text: &str) -> String {
+    let text = text.trim();
+    let text = ["1<", "I<", "l<", "|<"]
+        .iter()
+        .find_map(|k| text.strip_suffix(k))
+        .map_or_else(|| text.to_owned(), |number| format!("{number}K"));
     text.chars()
         .map(|c| match c {
             'O' | 'o' => '0',
@@ -232,12 +237,12 @@ fn ocr_digits(text: &str) -> String {
         .collect()
 }
 
-/// The Wish Points of the selected request: the small number on the left
-/// "Basic Rewards" card, enlarged first because the full-screen OCR misses it.
-/// Exactly one line must be read, so two numbers never merge into one.
+/// The Wish Points of the selected request: the small white number on the
+/// left "Basic Rewards" card. Its height differs between requesters, and
+/// exactly one line must be read, so two numbers never merge into one.
 fn read_wish_points(screen: &Screen) -> Result<Option<u32>, ActionError> {
-    let lines = crate::afk_journey::daily::crop_lines(
-        &screen.gray,
+    let lines = white_text(
+        screen,
         vision::Rect {
             x: 190,
             y: 745,
@@ -246,7 +251,7 @@ fn read_wish_points(screen: &Screen) -> Result<Option<u32>, ActionError> {
         },
     )?;
     Ok(match lines.as_slice() {
-        [line] => parse_wish_points(&ocr_digits(&line.text)),
+        [line] => parse_wish_points(&ocr_digits(line)),
         _ => None,
     })
 }
@@ -256,29 +261,40 @@ fn read_deck(screen: &Screen) -> Option<(u32, u32)> {
     parse_deck(&text_in(screen, 0..700, 1080..1145))
 }
 
-/// The name of the item a workshop is set to, such as "Shaved Ice". The
-/// name is white in a decorative font on a bright banner, so only its white
-/// strokes are kept and enlarged before OCR.
-fn craft_item(screen: &Screen) -> Result<String, ActionError> {
-    let (x, y, width, height) = (450, 720, 550, 100);
-    let mut name = image::imageops::crop_imm(&screen.gray, x, y, width, height).to_image();
-    for pixel in name.pixels_mut() {
+/// OCR of white text in `rect`: only near-white strokes are kept, so card
+/// art and bright banners behind the game's outlined white numbers and names
+/// do not turn into extra letters.
+fn white_text(screen: &Screen, rect: vision::Rect) -> Result<Vec<String>, ActionError> {
+    let mut white =
+        image::imageops::crop_imm(&screen.gray, rect.x, rect.y, rect.width, rect.height).to_image();
+    for pixel in white.pixels_mut() {
         pixel.0[0] = if pixel.0[0] > 215 { 0 } else { 255 };
     }
     let lines = crate::afk_journey::daily::crop_lines(
-        &name,
+        &white,
         vision::Rect {
             x: 0,
             y: 0,
-            width,
-            height,
+            width: rect.width,
+            height: rect.height,
         },
     )?;
     Ok(lines
-        .iter()
-        .map(|line| line.text.trim())
-        .collect::<Vec<_>>()
-        .join(" "))
+        .into_iter()
+        .map(|line| line.text.trim().to_owned())
+        .collect())
+}
+
+/// The name of the item a workshop is set to, such as "Shaved Ice", white in
+/// a decorative font.
+fn craft_item(screen: &Screen) -> Result<String, ActionError> {
+    let rect = vision::Rect {
+        x: 450,
+        y: 720,
+        width: 550,
+        height: 100,
+    };
+    Ok(white_text(screen, rect)?.join(" "))
 }
 
 /// The Stamina counter top right of the Homestead overview.
@@ -854,6 +870,10 @@ mod captures {
             "no gray button on craft",
             find_any(&craft, &GRAY_BUTTONS).unwrap().is_none(),
         );
+        for (name, value) in [("wish_12k", 12_000), ("wish_14k", 14_000)] {
+            let read = read_wish_points(&load(name)).unwrap();
+            check(name, read == Some(value));
+        }
         let no_recipe = load("no_recipe");
         check("deck 0/6", read_deck(&no_recipe) == Some((0, 6)));
         check("deck 7/7", read_deck(&craft) == Some((7, 7)));
@@ -918,6 +938,10 @@ mod tests {
         assert_eq!(parse_wish_points(&ocr_digits("IOK")), Some(10_000));
         assert_eq!(parse_wish_points(&ocr_digits("l200 ")), Some(1200));
         assert_eq!(parse_wish_points(&ocr_digits("1OaK")), None);
+        // The K's bar and arms come out as "1<" in the card font.
+        assert_eq!(parse_wish_points(&ocr_digits("121<")), Some(12_000));
+        assert_eq!(parse_wish_points(&ocr_digits("141<")), Some(14_000));
+        assert_eq!(parse_wish_points(&ocr_digits("12<")), None);
     }
 
     #[test]
