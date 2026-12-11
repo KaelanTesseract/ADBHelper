@@ -302,11 +302,13 @@ fn routine_editor(
         });
         available.add_space(SpaceTokens::SM);
         let category = shown(*selected_category);
-        available.add_enabled_ui(!busy, |ui| {
-            egui::ScrollArea::vertical()
-                .id_salt((if custom { "custom-available-actions" } else { "daily-available-actions" }, category))
-                .max_height((list_height - tabs.response.rect.height() - SpaceTokens::SM).max(SizeTokens::ROW))
-                .show(ui, |ui| {
+        // While a run is going the lists stay scrollable; only their
+        // contents are locked.
+        egui::ScrollArea::vertical()
+            .id_salt((if custom { "custom-available-actions" } else { "daily-available-actions" }, category))
+            .max_height((list_height - tabs.response.rect.height() - SpaceTokens::SM).max(SizeTokens::ROW))
+            .show(available, |ui| {
+                ui.add_enabled_ui(!busy, |ui| {
                     let mut actions = category.actions().iter().copied()
                         .filter(|action| !routine.steps.contains(action))
                         .peekable();
@@ -327,8 +329,8 @@ fn routine_editor(
                         ui.add_space(SpaceTokens::SM);
                     }
                 });
-        });
-        columns[1].add_enabled_ui(!busy, |steps_ui| {
+            });
+        columns[1].scope(|steps_ui| {
             steps_ui.strong(tr!("app-daily-editor-run-in-this-order"));
             steps_ui.add_space(SpaceTokens::SM);
             egui::ScrollArea::vertical()
@@ -337,73 +339,75 @@ fn routine_editor(
                 .auto_shrink([false, false])
                 .animated(false)
                 .show_viewport(steps_ui, |ui, viewport| {
-                    if count == 0 {
-                        ui.label(tr!("app-daily-editor-your-routine-is-empty"));
-                    }
-                    for (index, action) in routine.steps.iter().copied().enumerate() {
-                        let row = design_system::panel_frame().show(ui, |ui| {
-                            ui.set_min_width(ui.available_width());
-                            ui.dnd_drag_source(egui::Id::unique(("daily-step", action.index())), action, |ui| {
-                                daily_drag_label(ui, &format!("{}  {}", index + 1, action.label()));
-                            });
-                            if action == StageAction::DiamondHourglasses {
-                                ui.horizontal(|ui| {
-                                    ui.label(tr!("app-daily-editor-daily-purchases"));
-                                    ui.add(egui::DragValue::new(&mut diamond_settings.purchases).range(limits::DIAMOND_PURCHASES));
+                    ui.add_enabled_ui(!busy, |ui| {
+                        if count == 0 {
+                            ui.label(tr!("app-daily-editor-your-routine-is-empty"));
+                        }
+                        for (index, action) in routine.steps.iter().copied().enumerate() {
+                            let row = design_system::panel_frame().show(ui, |ui| {
+                                ui.set_min_width(ui.available_width());
+                                ui.dnd_drag_source(egui::Id::unique(("daily-step", action.index())), action, |ui| {
+                                    daily_drag_label(ui, &format!("{}  {}", index + 1, action.label()));
                                 });
-                                ui.horizontal(|ui| {
-                                    ui.label(tr!("app-daily-editor-daily-diamond-budget"));
-                                    ui.add(egui::DragValue::new(&mut diamond_settings.budget).range(limits::DIAMOND_BUDGET).speed(10));
-                                });
-                                ui.small(tr!("app-daily-editor-earlier-purchases-today-count-toward-both"));
-                            }
-                            if action == StageAction::Emporium {
-                                for (label, budget) in [
-                                    (tr!("app-daily-editor-invite-letter-diamond-budget"), &mut emporium_settings.diamonds),
-                                    (tr!("app-daily-editor-pal-coins-affinity"), &mut emporium_settings.pal_coins),
-                                    (tr!("app-daily-editor-dream-fragments-essences"), &mut emporium_settings.dream_fragments),
-                                ] {
+                                if action == StageAction::DiamondHourglasses {
                                     ui.horizontal(|ui| {
-                                        ui.label(label);
-                                        ui.add(egui::DragValue::new(budget).range(limits::EMPORIUM_BUDGET));
+                                        ui.label(tr!("app-daily-editor-daily-purchases"));
+                                        ui.add(egui::DragValue::new(&mut diamond_settings.purchases).range(limits::DIAMOND_PURCHASES));
                                     });
+                                    ui.horizontal(|ui| {
+                                        ui.label(tr!("app-daily-editor-daily-diamond-budget"));
+                                        ui.add(egui::DragValue::new(&mut diamond_settings.budget).range(limits::DIAMOND_BUDGET).speed(10));
+                                    });
+                                    ui.small(tr!("app-daily-editor-earlier-purchases-today-count-toward-both"));
                                 }
-                                ui.checkbox(&mut emporium_settings.full_price_affinity, tr!("app-daily-editor-include-full-price-affinity-items"));
-                                ui.small(tr!("app-daily-editor-enter-the-maximum-amount-of-each"));
+                                if action == StageAction::Emporium {
+                                    for (label, budget) in [
+                                        (tr!("app-daily-editor-invite-letter-diamond-budget"), &mut emporium_settings.diamonds),
+                                        (tr!("app-daily-editor-pal-coins-affinity"), &mut emporium_settings.pal_coins),
+                                        (tr!("app-daily-editor-dream-fragments-essences"), &mut emporium_settings.dream_fragments),
+                                    ] {
+                                        ui.horizontal(|ui| {
+                                            ui.label(label);
+                                            ui.add(egui::DragValue::new(budget).range(limits::EMPORIUM_BUDGET));
+                                        });
+                                    }
+                                    ui.checkbox(&mut emporium_settings.full_price_affinity, tr!("app-daily-editor-include-full-price-affinity-items"));
+                                    ui.small(tr!("app-daily-editor-enter-the-maximum-amount-of-each"));
+                                }
+                                if action == StageAction::EssenceSwap {
+                                    ui.small(tr!("app-daily-editor-place-after-emporium-to-exchange-essences"));
+                                }
+                                ui.horizontal_wrapped(|ui| {
+                                    if ui.add_enabled(index > 0, egui::Button::new(tr!("app-daily-editor-up")).small()).clicked() {
+                                        placement = Some((action, index - 1));
+                                    }
+                                    if ui.add_enabled(index + 1 < count, egui::Button::new(tr!("app-daily-editor-down")).small()).clicked() {
+                                        placement = Some((action, index + 2));
+                                    }
+                                    if ui.add_enabled(index + 1 < count, egui::Button::new(tr!("app-daily-editor-to-end")).small()).clicked() {
+                                        placement = Some((action, count));
+                                    }
+                                    if ui.small_button(tr!("app-daily-editor-remove")).clicked() { remove = Some(index); }
+                                });
+                            }).response;
+                            if reveal_last && index + 1 == count {
+                                row.scroll_to_me(Some(egui::Align::BOTTOM));
                             }
-                            if action == StageAction::EssenceSwap {
-                                ui.small(tr!("app-daily-editor-place-after-emporium-to-exchange-essences"));
+                            if ui.is_enabled() && row.dnd_hover_payload::<StageAction>().is_some() {
+                                let before = context.pointer_latest_pos().is_none_or(|p| p.y < row.rect.center().y);
+                                let y = if before { row.rect.top() } else { row.rect.bottom() };
+                                ui.painter().line_segment(
+                                    [egui::pos2(row.rect.left(), y), egui::pos2(row.rect.right(), y)],
+                                    egui::Stroke::new(2.0, ColorTokens::GLOW),
+                                );
+                                if let Some(action) = row.dnd_release_payload::<StageAction>() {
+                                    placement = Some((*action, index + usize::from(!before)));
+                                }
                             }
-                            ui.horizontal_wrapped(|ui| {
-                                if ui.add_enabled(index > 0, egui::Button::new(tr!("app-daily-editor-up")).small()).clicked() {
-                                    placement = Some((action, index - 1));
-                                }
-                                if ui.add_enabled(index + 1 < count, egui::Button::new(tr!("app-daily-editor-down")).small()).clicked() {
-                                    placement = Some((action, index + 2));
-                                }
-                                if ui.add_enabled(index + 1 < count, egui::Button::new(tr!("app-daily-editor-to-end")).small()).clicked() {
-                                    placement = Some((action, count));
-                                }
-                                if ui.small_button(tr!("app-daily-editor-remove")).clicked() { remove = Some(index); }
-                            });
-                        }).response;
-                        if reveal_last && index + 1 == count {
-                            row.scroll_to_me(Some(egui::Align::BOTTOM));
+                            ui.add_space(SpaceTokens::SM);
                         }
-                        if ui.is_enabled() && row.dnd_hover_payload::<StageAction>().is_some() {
-                            let before = context.pointer_latest_pos().is_none_or(|p| p.y < row.rect.center().y);
-                            let y = if before { row.rect.top() } else { row.rect.bottom() };
-                            ui.painter().line_segment(
-                                [egui::pos2(row.rect.left(), y), egui::pos2(row.rect.right(), y)],
-                                egui::Stroke::new(2.0, ColorTokens::GLOW),
-                            );
-                            if let Some(action) = row.dnd_release_payload::<StageAction>() {
-                                placement = Some((*action, index + usize::from(!before)));
-                            }
-                        }
-                        ui.add_space(SpaceTokens::SM);
-                    }
-                    scroll_daily_drag(ui, viewport);
+                        scroll_daily_drag(ui, viewport);
+                    });
                 });
             steps_ui.add_space(SpaceTokens::SM);
             let mut drop_area = design_system::panel_frame()
@@ -411,13 +415,16 @@ fn routine_editor(
                 .inner_margin(egui::Margin::symmetric(12, 6))
                 .begin(steps_ui);
             let ui = &mut drop_area.content_ui;
+            if busy {
+                ui.disable();
+            }
             ui.add_sized(
                 [ui.available_width(), 30.0],
                 egui::Label::new(tr!("app-daily-editor-drop-here-to-place-last"))
                     .halign(egui::Align::Center),
             );
             let target = drop_area.allocate_space(steps_ui);
-            if steps_ui.is_enabled() && target.dnd_hover_payload::<StageAction>().is_some() {
+            if !busy && target.dnd_hover_payload::<StageAction>().is_some() {
                 drop_area.frame.fill = ColorTokens::BG_ACTIVE;
                 drop_area.frame.stroke = egui::Stroke::new(1.0, ColorTokens::GLOW);
                 if let Some(action) = target.dnd_release_payload::<StageAction>() {
@@ -631,5 +638,70 @@ mod tests {
 
         assert_eq!(app.custom_editor.as_ref().unwrap().name, "  ");
         assert_eq!(app.custom_routines.get(id).unwrap().name, "Dawn");
+    }
+}
+
+#[cfg(test)]
+mod scroll_tests {
+    use super::*;
+
+    /// Top of the text shape that shows `needle`, in a frame's output.
+    fn text_top(output: &egui::FullOutput, needle: &str) -> Option<f32> {
+        output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if text.galley.text().contains(needle) => Some(text.pos.y),
+                _ => None,
+            })
+    }
+
+    #[test]
+    fn the_steps_scroll_while_a_run_is_going() {
+        let context = egui::Context::default();
+        let mut routine = Routine {
+            steps: DailyCategory::ALL
+                .iter()
+                .flat_map(|category| category.actions().iter().copied())
+                .collect(),
+            ..Routine::default()
+        };
+        assert!(routine.steps.len() > 8, "needs a list longer than the view");
+        let first = routine.steps[0].label();
+        let mut category = DailyCategory::Rewards;
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0));
+        let mut frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..egui::RawInput::default()
+            };
+            let mut output = context.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    routine_editor(ui, &mut routine, &mut category, true, false);
+                });
+            });
+            output.textures_delta.clear();
+            output
+        };
+        // The pointer rests over the step list (right column).
+        let over_steps = egui::pos2(960.0, 300.0);
+        frame(vec![egui::Event::PointerMoved(over_steps)]);
+        let before = text_top(&frame(Vec::new()), first).expect("first step shown");
+        frame(vec![egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -300.0),
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::NONE,
+            source: egui::MouseWheelSource::Wheel,
+        }]);
+        let after = (0..5)
+            .map(|_| frame(Vec::new()))
+            .last()
+            .and_then(|output| text_top(&output, first));
+        assert!(
+            after.is_none_or(|after| after < before - 50.0),
+            "the list did not scroll: {before} -> {after:?}"
+        );
     }
 }
