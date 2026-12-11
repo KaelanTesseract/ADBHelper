@@ -646,39 +646,28 @@ mod tests {
     }
 }
 
-/// The craft stop limit of Homestead Requests; true when a value changed.
+/// The goal of Homestead Requests; true when it changed.
 pub(super) fn show_homestead_settings(
     ui: &mut egui::Ui,
     settings: &mut crate::routine::HomesteadSettings,
 ) -> bool {
-    use crate::routine::CraftStop;
+    use crate::routine::HomesteadGoal;
     let before = *settings;
-    ui.strong(tr!("app-homestead-craft-stop"));
     ui.horizontal(|ui| {
-        ui.radio_value(
-            &mut settings.stop,
-            CraftStop::ItemCount,
-            tr!("app-homestead-item-count"),
+        ui.label(tr!("app-homestead-goal"));
+        ui.selectable_value(
+            &mut settings.goal,
+            HomesteadGoal::DailyReward,
+            tr!("app-homestead-daily-reward"),
         );
-        ui.add_enabled(
-            settings.stop == CraftStop::ItemCount,
-            egui::DragValue::new(&mut settings.item_limit).range(limits::HOMESTEAD_ITEMS),
+        ui.selectable_value(
+            &mut settings.goal,
+            HomesteadGoal::AllStamina,
+            tr!("app-homestead-all-stamina"),
         );
-    });
-    ui.horizontal(|ui| {
-        ui.radio_value(
-            &mut settings.stop,
-            CraftStop::Stamina,
-            tr!("app-homestead-stamina-down-to"),
-        );
-        ui.add_enabled(
-            settings.stop == CraftStop::Stamina,
-            egui::DragValue::new(&mut settings.stamina_target)
-                .range(limits::HOMESTEAD_STAMINA)
-                .speed(10),
-        );
-    });
-    ui.small(tr!("app-homestead-craft-stop-help"));
+    })
+    .response
+    .on_hover_text(tr!("app-homestead-goal-help"));
     *settings != before
 }
 

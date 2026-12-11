@@ -185,33 +185,23 @@ pub struct EmporiumSettings {
     pub full_price_affinity: bool,
 }
 
-/// When Homestead Requests stops crafting missing materials.
+/// How far Homestead Requests goes in one run.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum CraftStop {
-    /// After a number of crafted items.
+pub enum HomesteadGoal {
+    /// Until the Requests bar shows the daily maximum.
     #[default]
-    ItemCount,
-    /// Before the next batch would take Stamina below a target.
-    Stamina,
+    DailyReward,
+    /// Until the Stamina no longer covers a crafting batch.
+    AllStamina,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// Older routines stored a craft limit here; those fields are ignored and
+/// load as the default goal.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HomesteadSettings {
-    pub stop: CraftStop,
-    pub item_limit: u32,
-    pub stamina_target: u32,
-}
-
-impl Default for HomesteadSettings {
-    fn default() -> Self {
-        Self {
-            stop: CraftStop::ItemCount,
-            item_limit: 80,
-            stamina_target: 4000,
-        }
-    }
+    pub goal: HomesteadGoal,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -372,6 +362,18 @@ mod tests {
     fn an_old_routine_loads_with_default_homestead_settings() {
         let routine: Routine = serde_json::from_str(r#"{"steps":["afk_rewards"]}"#).unwrap();
         assert_eq!(routine.homestead, HomesteadSettings::default());
+    }
+
+    #[test]
+    fn a_saved_craft_limit_loads_as_the_daily_goal() {
+        let routine: Routine = serde_json::from_str(
+            r#"{"steps":[],"homestead":{"stop":"stamina","item_limit":80,"stamina_target":4000}}"#,
+        )
+        .unwrap();
+        assert_eq!(routine.homestead.goal, HomesteadGoal::DailyReward);
+        let routine: Routine =
+            serde_json::from_str(r#"{"steps":[],"homestead":{"goal":"all_stamina"}}"#).unwrap();
+        assert_eq!(routine.homestead.goal, HomesteadGoal::AllStamina);
     }
 
     #[test]

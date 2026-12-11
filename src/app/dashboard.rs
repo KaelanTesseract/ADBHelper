@@ -322,6 +322,20 @@ impl PlayerApp {
             self.show_action_header(ui, action, active);
             ui.label(description);
             ui.add_space(SpaceTokens::SM);
+            if action == StageAction::HomesteadRequests {
+                let changed = ui
+                    .add_enabled_ui(!self.busy, |ui| {
+                        super::daily_editor::show_homestead_settings(
+                            ui,
+                            &mut self.daily_routine.homestead,
+                        )
+                    })
+                    .inner;
+                if changed {
+                    self.daily_settings_error = self.daily_routine.save().err();
+                }
+                ui.add_space(SpaceTokens::SM);
+            }
             ui.horizontal(|ui| {
                 if ui
                     .add_enabled(!self.busy, primary_button(tr!("app-dashboard-start")))

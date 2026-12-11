@@ -315,20 +315,17 @@ fn connected_emulator_forge_equipment() {
 #[ignore = "delivers Homestead requests and crafts on a connected AFK Journey device"]
 fn connected_emulator_homestead_requests() {
     let serial = std::env::var("ADBHELPER_TEST_SERIAL").unwrap();
-    let item_limit = std::env::var("ADBHELPER_TEST_HOMESTEAD_ITEMS")
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(20);
+    let goal = match std::env::var("ADBHELPER_TEST_HOMESTEAD_GOAL").as_deref() {
+        Ok("all") => crate::routine::HomesteadGoal::AllStamina,
+        _ => crate::routine::HomesteadGoal::DailyReward,
+    };
     let cancelled = AtomicBool::new(false);
     let mut state = RunState::default();
     let delivered = run(
         &serial,
         GameMode::HomesteadRequests,
         StepSettings {
-            homestead: HomesteadSettings {
-                item_limit,
-                ..HomesteadSettings::default()
-            },
+            homestead: HomesteadSettings { goal },
             ..StepSettings::default()
         },
         &mut state,

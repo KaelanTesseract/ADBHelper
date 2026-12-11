@@ -2,7 +2,7 @@
 //! request best-first and crafts missing materials up to a stop limit.
 use super::{common, tr, vision, Driver, Point, Progress, Screen};
 use crate::afk_journey::error::ActionError;
-use crate::routine::{CraftStop, HomesteadSettings};
+use crate::routine::{HomesteadGoal, HomesteadSettings};
 use std::collections::BTreeSet;
 use std::ops::Range;
 use std::time::{Duration, Instant};
@@ -22,8 +22,16 @@ pub(super) fn recipe_missing(deck: Option<(u32, u32)>) -> bool {
 }
 
 /// Every crafting batch runs at x10 and costs the same Stamina.
-const BATCH_ITEMS: u32 = 10;
 const BATCH_STAMINA: u32 = 100;
+/// The Requests bar's daily maximum.
+const DAILY_POINTS: u32 = 70;
+/// The "66/5" text on the Requests bar.
+const BAR_TEXT: vision::Rect = vision::Rect {
+    x: 100,
+    y: 125,
+    width: 170,
+    height: 55,
+};
 /// Requests rounds before the action gives up, as in the Python original.
 const OUTER_ROUNDS: u32 = 15;
 
@@ -93,18 +101,27 @@ pub(super) fn best_request(points: &[Option<u32>; 4], exclude: &BTreeSet<usize>)
         .map(|(index, _)| index)
 }
 
-/// Whether the next crafting batch must not run. Stamina mode predicts the
-/// next batch, and an unconfirmed Stamina read stops rather than guesses.
-pub(super) fn stop_crafting(
-    settings: HomesteadSettings,
-    crafted: u32,
-    stamina: Option<u32>,
-) -> bool {
-    match settings.stop {
-        CraftStop::ItemCount => crafted >= settings.item_limit,
-        CraftStop::Stamina => stamina
-            .is_none_or(|value| value.saturating_sub(BATCH_STAMINA) < settings.stamina_target),
-    }
+/// Whether the next crafting batch must not run: it would not fit the
+/// Stamina, or the Stamina could not be confirmed.
+pub(super) fn stop_crafting(stamina: Option<u32>) -> bool {
+    stamina.is_none_or(|value| value < BATCH_STAMINA)
+}
+
+/// "66/5" on the Requests bar: the first number, the points. OCR often
+/// drops the slash ("66 5") or adds a dash in front.
+pub(super) fn parse_bar(text: &str) -> Option<u32> {
+    let text = ocr_digits(text);
+    let start = text.find(|c: char| c.is_ascii_digit())?;
+    let digits: String = text[start..]
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    digits.parse().ok()
+}
+
+/// Whether the run is done for the day; an unreadable bar is not.
+pub(super) fn daily_goal_reached(goal: HomesteadGoal, points: Option<u32>) -> bool {
+    goal == HomesteadGoal::DailyReward && points.is_some_and(|points| points >= DAILY_POINTS)
 }
 
 /// Bounds the Requests rounds; skipped requests keep it from spinning on
@@ -254,6 +271,17 @@ fn read_wish_points(screen: &Screen) -> Result<Option<u32>, ActionError> {
         [line] => parse_wish_points(&ocr_digits(line)),
         _ => None,
     })
+}
+
+/// The points on the Requests bar at the top of the Requests view.
+/// Plain OCR reads it best; the white strokes alone are the fallback.
+fn read_bar(screen: &Screen) -> Result<Option<u32>, ActionError> {
+    let plain = crate::afk_journey::daily::crop_lines(&screen.gray, BAR_TEXT)?;
+    if let Some(points) = plain.iter().find_map(|line| parse_bar(&line.text)) {
+        return Ok(Some(points));
+    }
+    let white = white_text(screen, BAR_TEXT)?;
+    Ok(white.iter().find_map(|line| parse_bar(line)))
 }
 
 /// "Deck Setup (a/b)" above the process cards of a workshop.
@@ -484,19 +512,20 @@ enum Fulfillment {
     Crafted,
     /// The request cannot be fulfilled in this run; the reason is logged.
     Skipped,
+    /// The Requests bar reached the daily maximum.
+    GoalReached,
     Nothing,
 }
 
-/// Running totals of one Homestead Requests run.
+/// State of one Homestead Requests run.
 struct Budget {
     settings: HomesteadSettings,
-    crafted: u32,
     run: RequestLoop,
     /// Set on the Homestead overview before each Requests visit, where the
     /// Stamina counter shows.
     may_craft: bool,
     /// A request needed crafting while crafting was off.
-    limit_hit: bool,
+    out_of_stamina: bool,
     /// The last Stamina check could not confirm a value.
     stamina_unreadable: bool,
     /// Requester slots skipped for the rest of the run.
@@ -507,48 +536,33 @@ impl Budget {
     fn new(settings: HomesteadSettings) -> Self {
         Self {
             settings,
-            crafted: 0,
             run: RequestLoop::default(),
             may_craft: true,
-            limit_hit: false,
+            out_of_stamina: false,
             stamina_unreadable: false,
             skipped: BTreeSet::new(),
         }
     }
 
-    /// Counts a finished batch, x10 item or ingredient alike.
-    fn batch_done(&mut self) {
-        self.crafted += BATCH_ITEMS;
-    }
-
-    /// Whether another batch may start in this round: crafting is on and the
-    /// item limit is not reached.
+    /// Whether another batch may start in this round.
     fn may_start_batch(&self) -> bool {
         self.may_craft
-            && !(self.settings.stop == CraftStop::ItemCount
-                && self.crafted >= self.settings.item_limit)
     }
 
-    /// Whether the next crafting batch must not run; reads Stamina only in
-    /// Stamina mode, on whatever screen shows the counter.
+    /// Whether the next crafting batch must not run, from the Stamina counter
+    /// on whatever screen shows it.
     fn exhausted(&mut self, driver: &Driver<'_>) -> Result<bool, ActionError> {
-        let stamina = match self.settings.stop {
-            CraftStop::ItemCount => None,
-            CraftStop::Stamina => {
-                let mut reads = Vec::new();
-                for _ in 0..5 {
-                    reads.push(read_stamina(&driver.read()?));
-                    if let Some(value) = agreed(reads.iter().copied()) {
-                        self.stamina_unreadable = false;
-                        return Ok(stop_crafting(self.settings, self.crafted, Some(value)));
-                    }
-                    pause(driver, 1)?;
-                }
-                self.stamina_unreadable = true;
-                None
+        let mut reads = Vec::new();
+        for _ in 0..5 {
+            reads.push(read_stamina(&driver.read()?));
+            if let Some(value) = agreed(reads.iter().copied()) {
+                self.stamina_unreadable = false;
+                return Ok(stop_crafting(Some(value)));
             }
-        };
-        Ok(stop_crafting(self.settings, self.crafted, stamina))
+            pause(driver, 1)?;
+        }
+        self.stamina_unreadable = true;
+        Ok(stop_crafting(None))
     }
 }
 
@@ -570,10 +584,15 @@ fn deliver_requests(
         pause(driver, 2)?;
         match deliver_visit(driver, progress, &mut budget, log)? {
             Fulfillment::Crafted | Fulfillment::Skipped => enter_homestead(driver, log)?,
+            Fulfillment::GoalReached => {
+                log(tr!("homestead-daily-goal-reached").to_owned());
+                driver.back()?;
+                return Ok(());
+            }
             Fulfillment::Delivered | Fulfillment::Nothing => {
-                log(match (budget.limit_hit, budget.stamina_unreadable) {
+                log(match (budget.out_of_stamina, budget.stamina_unreadable) {
                     (true, true) => tr!("homestead-stamina-unreadable"),
-                    (true, false) => tr!("homestead-craft-limit-reached"),
+                    (true, false) => tr!("homestead-stamina-used-up"),
                     (false, _) => tr!("homestead-no-requests-left"),
                 }
                 .to_owned());
@@ -595,6 +614,9 @@ fn deliver_visit(
 ) -> Result<Fulfillment, ActionError> {
     let mut exhausted = budget.skipped.clone();
     for _ in 0..INNER_ROUNDS {
+        if daily_goal_reached(budget.settings.goal, read_bar(&driver.read()?)?) {
+            return Ok(Fulfillment::GoalReached);
+        }
         let Some(selected) = select_best(driver, &exhausted)? else {
             return Ok(Fulfillment::Nothing);
         };
@@ -607,7 +629,7 @@ fn deliver_visit(
                 budget.skipped.insert(selected);
                 return Ok(Fulfillment::Skipped);
             }
-            Fulfillment::Crafted => return Ok(Fulfillment::Crafted),
+            other => return Ok(other),
         }
     }
     Ok(Fulfillment::Nothing)
@@ -662,7 +684,7 @@ fn fulfill_selected(
     if let Some(arrow) = missing_material(&screen)? {
         if !budget.may_start_batch() {
             // Skip this request; others may still be deliverable from stock.
-            budget.limit_hit = true;
+            budget.out_of_stamina = true;
             driver.tap(&screen, INSUFFICIENT_CLOSE)?;
             pause(driver, 2)?;
             return Ok(Fulfillment::Nothing);
@@ -713,7 +735,7 @@ fn craft_to_max(
     }
     if gray(found) {
         // Nothing made means the material cannot be converted here.
-        return Ok(if missing_ingredient(driver, budget)? {
+        return Ok(if missing_ingredient(driver)? {
             Fulfillment::Crafted
         } else {
             log(tr!("homestead-material-not-grown", item = item.as_str()));
@@ -733,10 +755,9 @@ fn craft_to_max(
     if found == insufficient {
         return insufficient_popup(driver, budget, &screen, &item, log);
     }
-    budget.batch_done();
     log(tr!("homestead-crafted-batch").to_owned());
     if gray(found) && budget.may_start_batch() && !budget.exhausted(driver)? {
-        missing_ingredient(driver, budget)?;
+        missing_ingredient(driver)?;
     }
     Ok(Fulfillment::Crafted)
 }
@@ -760,12 +781,11 @@ fn insufficient_popup(
     if !budget.may_start_batch() {
         driver.tap(screen, INSUFFICIENT_CLOSE)?;
         pause(driver, 2)?;
-        budget.limit_hit = true;
+        budget.out_of_stamina = true;
         return Ok(Fulfillment::Skipped);
     }
     driver.tap(screen, arrow)?;
     if ingredient_batch(driver)? {
-        budget.batch_done();
         Ok(Fulfillment::Crafted)
     } else {
         log(tr!("homestead-material-not-grown", item = item));
@@ -775,7 +795,7 @@ fn insufficient_popup(
 
 /// A grey action button: its popup leads to the missing ingredient. True
 /// when an ingredient batch was made.
-fn missing_ingredient(driver: &Driver<'_>, budget: &mut Budget) -> Result<bool, ActionError> {
+fn missing_ingredient(driver: &Driver<'_>) -> Result<bool, ActionError> {
     let screen = driver.read()?;
     driver.tap(&screen, GRAY_ACTION)?;
     pause(driver, 2)?;
@@ -784,11 +804,7 @@ fn missing_ingredient(driver: &Driver<'_>, budget: &mut Budget) -> Result<bool, 
         return Ok(false);
     };
     driver.tap(&screen, arrow)?;
-    let made = ingredient_batch(driver)?;
-    if made {
-        budget.batch_done();
-    }
-    Ok(made)
+    ingredient_batch(driver)
 }
 
 /// Smelt, shape or refine a small batch: drag the slider, press the button,
@@ -897,6 +913,10 @@ mod captures {
                 .map(|f| f.0)
                 == Some(0),
         );
+        for (name, points) in [("bar_66", 66), ("bar_70", 70), ("bar_70_glow", 70)] {
+            let read = read_bar(&load(name)).unwrap();
+            check(name, read == Some(points));
+        }
         let no_recipe = load("no_recipe");
         check("deck 0/6", read_deck(&no_recipe) == Some((0, 6)));
         check("deck 7/7", read_deck(&craft) == Some((7, 7)));
@@ -1004,17 +1024,23 @@ mod tests {
     }
 
     #[test]
-    fn crafting_stops_at_the_limit_or_unclear_stamina() {
-        let items = HomesteadSettings::default();
-        assert!(!stop_crafting(items, 70, None));
-        assert!(stop_crafting(items, 80, None));
-        let stamina = HomesteadSettings {
-            stop: CraftStop::Stamina,
-            ..items
-        };
-        assert!(!stop_crafting(stamina, 0, Some(4100)));
-        assert!(stop_crafting(stamina, 0, Some(4099)));
-        assert!(stop_crafting(stamina, 0, None));
+    fn crafting_stops_when_a_batch_no_longer_fits_the_stamina() {
+        assert!(!stop_crafting(Some(100)));
+        assert!(stop_crafting(Some(99)));
+        assert!(stop_crafting(None));
+    }
+
+    #[test]
+    fn the_daily_goal_is_the_bar_at_seventy() {
+        assert_eq!(parse_bar("66/5"), Some(66));
+        assert_eq!(parse_bar("7O/5"), Some(70));
+        assert_eq!(parse_bar("-66 5"), Some(66));
+        assert_eq!(parse_bar("/"), None);
+        let daily = HomesteadGoal::DailyReward;
+        assert!(!daily_goal_reached(daily, Some(69)));
+        assert!(daily_goal_reached(daily, Some(70)));
+        assert!(!daily_goal_reached(daily, None));
+        assert!(!daily_goal_reached(HomesteadGoal::AllStamina, Some(70)));
     }
 
     #[test]
@@ -1035,19 +1061,6 @@ mod tests {
         assert!(!give_up(true, 2));
         assert!(give_up(true, 3));
         assert!(!give_up(false, 10));
-    }
-
-    #[test]
-    fn every_batch_counts_toward_the_item_limit() {
-        let mut budget = Budget::new(HomesteadSettings {
-            item_limit: 20,
-            ..HomesteadSettings::default()
-        });
-        assert!(budget.may_start_batch());
-        budget.batch_done();
-        assert!(budget.may_start_batch());
-        budget.batch_done();
-        assert!(!budget.may_start_batch());
     }
 
     #[test]
