@@ -7,13 +7,25 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
+/// "Deck Setup (0/6)": process cards set up out of those the recipe needs.
+pub(super) fn parse_deck(text: &str) -> Option<(u32, u32)> {
+    let text = ocr_digits(text);
+    let inner = text.split_once('(')?.1.split_once(')')?.0;
+    let (set, needed) = inner.split_once('/')?;
+    Some((set.trim().parse().ok()?, needed.trim().parse().ok()?))
+}
+
+/// No complete process deck means the item has no recipe yet. An unreadable
+/// counter does not count as missing; the grey button path still applies.
+pub(super) fn recipe_missing(deck: Option<(u32, u32)>) -> bool {
+    deck.is_some_and(|(set, needed)| set < needed)
+}
+
 /// Every crafting batch runs at x10 and costs the same Stamina.
 const BATCH_ITEMS: u32 = 10;
 const BATCH_STAMINA: u32 = 100;
 /// Requests rounds before the action gives up, as in the Python original.
 const OUTER_ROUNDS: u32 = 15;
-/// "Insufficient resources" blocks before the action stops crafting.
-const MAX_BLOCKS: u32 = 2;
 
 /// Wish Points under a requester: digits with optional group separators, or
 /// the game's shorthand such as "10K" (one decimal allowed, "1.5K").
@@ -95,20 +107,14 @@ pub(super) fn stop_crafting(
     }
 }
 
-/// Guards the Requests loop against spinning on one unfulfillable request.
+/// Bounds the Requests rounds; skipped requests keep it from spinning on
+/// one that cannot be fulfilled.
 #[derive(Debug, Default)]
 pub(super) struct RequestLoop {
-    blocked: u32,
     rounds: u32,
 }
 
 impl RequestLoop {
-    /// Notes an "Insufficient resources" block; true once crafting must stop.
-    pub(super) fn blocked(&mut self) -> bool {
-        self.blocked += 1;
-        self.blocked >= MAX_BLOCKS
-    }
-
     /// Starts another Requests round; false once the rounds are used up.
     pub(super) fn next_round(&mut self) -> bool {
         if self.rounds >= OUTER_ROUNDS {
@@ -211,7 +217,7 @@ fn text_in(screen: &Screen, x: Range<u32>, y: Range<u32>) -> String {
         })
         .map(|line| line.text.as_str())
         .collect::<Vec<_>>()
-        .join("")
+        .join(" ")
 }
 
 /// The card font makes OCR read "10K" as "IOK": letters that look like
@@ -243,6 +249,36 @@ fn read_wish_points(screen: &Screen) -> Result<Option<u32>, ActionError> {
         [line] => parse_wish_points(&ocr_digits(&line.text)),
         _ => None,
     })
+}
+
+/// "Deck Setup (a/b)" above the process cards of a workshop.
+fn read_deck(screen: &Screen) -> Option<(u32, u32)> {
+    parse_deck(&text_in(screen, 0..700, 1080..1145))
+}
+
+/// The name of the item a workshop is set to, such as "Shaved Ice". The
+/// name is white in a decorative font on a bright banner, so only its white
+/// strokes are kept and enlarged before OCR.
+fn craft_item(screen: &Screen) -> Result<String, ActionError> {
+    let (x, y, width, height) = (450, 720, 550, 100);
+    let mut name = image::imageops::crop_imm(&screen.gray, x, y, width, height).to_image();
+    for pixel in name.pixels_mut() {
+        pixel.0[0] = if pixel.0[0] > 215 { 0 } else { 255 };
+    }
+    let lines = crate::afk_journey::daily::crop_lines(
+        &name,
+        vision::Rect {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        },
+    )?;
+    Ok(lines
+        .iter()
+        .map(|line| line.text.trim())
+        .collect::<Vec<_>>()
+        .join(" "))
 }
 
 /// The Stamina counter top right of the Homestead overview.
@@ -420,7 +456,8 @@ fn collect_mine(driver: &Driver<'_>, log: &mut impl FnMut(String)) -> Result<(),
 enum Fulfillment {
     Delivered,
     Crafted,
-    Blocked,
+    /// The request cannot be fulfilled in this run; the reason is logged.
+    Skipped,
     Nothing,
 }
 
@@ -436,6 +473,8 @@ struct Budget {
     limit_hit: bool,
     /// The last Stamina check could not confirm a value.
     stamina_unreadable: bool,
+    /// Requester slots skipped for the rest of the run.
+    skipped: BTreeSet<usize>,
 }
 
 impl Budget {
@@ -447,6 +486,7 @@ impl Budget {
             may_craft: true,
             limit_hit: false,
             stamina_unreadable: false,
+            skipped: BTreeSet::new(),
         }
     }
 
@@ -503,15 +543,7 @@ fn deliver_requests(
         driver.tap(&screen, REQUESTS_ICON)?;
         pause(driver, 2)?;
         match deliver_visit(driver, progress, &mut budget, log)? {
-            Fulfillment::Crafted => enter_homestead(driver, log)?,
-            Fulfillment::Blocked => {
-                if budget.run.blocked() {
-                    log(tr!("homestead-blocked").to_owned());
-                    driver.back()?;
-                    return Ok(());
-                }
-                enter_homestead(driver, log)?;
-            }
+            Fulfillment::Crafted | Fulfillment::Skipped => enter_homestead(driver, log)?,
             Fulfillment::Delivered | Fulfillment::Nothing => {
                 log(match (budget.limit_hit, budget.stamina_unreadable) {
                     (true, true) => tr!("homestead-stamina-unreadable"),
@@ -535,7 +567,7 @@ fn deliver_visit(
     budget: &mut Budget,
     log: &mut impl FnMut(String),
 ) -> Result<Fulfillment, ActionError> {
-    let mut exhausted = BTreeSet::new();
+    let mut exhausted = budget.skipped.clone();
     for _ in 0..INNER_ROUNDS {
         let Some(selected) = select_best(driver, &exhausted)? else {
             return Ok(Fulfillment::Nothing);
@@ -545,7 +577,11 @@ fn deliver_visit(
                 exhausted.insert(selected);
             }
             Fulfillment::Delivered => {}
-            other => return Ok(other),
+            Fulfillment::Skipped => {
+                budget.skipped.insert(selected);
+                return Ok(Fulfillment::Skipped);
+            }
+            Fulfillment::Crafted => return Ok(Fulfillment::Crafted),
         }
     }
     Ok(Fulfillment::Nothing)
@@ -634,19 +670,28 @@ fn craft_to_max(
         (ACTION_BUTTONS.len()..ACTION_BUTTONS.len() + GRAY_BUTTONS.len()).contains(&index)
     };
     let insufficient = blocking.len() - 1;
-    let (screen, (found, _)) = wait_long(driver, 30, |s| find_any(s, &blocking))?
-        .ok_or_else(|| tr!("homestead-crafting-screen-did-not-load").to_owned())?;
+    let Some((_, (found, _))) = wait_long(driver, 30, |s| find_any(s, &blocking))? else {
+        log(tr!("homestead-crafting-screen-did-not-load").to_owned());
+        return Ok(Fulfillment::Skipped);
+    };
     pause(driver, 2)?;
+    // Read again once the screen settled, for the deck and the item name.
+    let screen = driver.read()?;
+    let item = craft_item(&screen)?;
+    if recipe_missing(read_deck(&screen)) {
+        log(tr!("homestead-no-recipe", item = item.as_str()));
+        return Ok(Fulfillment::Skipped);
+    }
     if found == insufficient {
-        return insufficient_popup(driver, budget, &screen);
+        return insufficient_popup(driver, budget, &screen, &item, log);
     }
     if gray(found) {
-        // Nothing crafted counts as a block, so an ingredient that cannot be
-        // made here ends the action after two tries instead of spinning.
+        // Nothing made means the material cannot be converted here.
         return Ok(if missing_ingredient(driver, budget)? {
             Fulfillment::Crafted
         } else {
-            Fulfillment::Blocked
+            log(tr!("homestead-material-not-grown", item = item.as_str()));
+            Fulfillment::Skipped
         });
     }
     for _ in 0..2 {
@@ -655,10 +700,12 @@ fn craft_to_max(
     }
     driver.tap(&screen, ACTION)?;
     pause(driver, 5)?;
-    let (screen, (found, _)) = wait_long(driver, 30, |s| find_any(s, &blocking))?
-        .ok_or_else(|| tr!("homestead-crafting-did-not-finish").to_owned())?;
+    let Some((screen, (found, _))) = wait_long(driver, 30, |s| find_any(s, &blocking))? else {
+        log(tr!("homestead-crafting-did-not-finish").to_owned());
+        return Ok(Fulfillment::Skipped);
+    };
     if found == insufficient {
-        return insufficient_popup(driver, budget, &screen);
+        return insufficient_popup(driver, budget, &screen, &item, log);
     }
     budget.batch_done();
     log(tr!("homestead-crafted-batch").to_owned());
@@ -668,30 +715,35 @@ fn craft_to_max(
     Ok(Fulfillment::Crafted)
 }
 
-/// The "Insufficient resources" modal links to the building that makes the
-/// missing material; without a link it can only be closed.
+/// The "Insufficient resources" modal links to the building that converts
+/// the missing material; without a link, or when that building is no
+/// converter (a field still to be grown), the request is skipped.
 fn insufficient_popup(
     driver: &Driver<'_>,
     budget: &mut Budget,
     screen: &Screen,
+    item: &str,
+    log: &mut impl FnMut(String),
 ) -> Result<Fulfillment, ActionError> {
     let Some(arrow) = missing_material(screen)? else {
         driver.tap(screen, INSUFFICIENT_CLOSE)?;
         pause(driver, 2)?;
-        return Ok(Fulfillment::Blocked);
+        log(tr!("homestead-material-not-grown", item = item));
+        return Ok(Fulfillment::Skipped);
     };
     if !budget.may_start_batch() {
         driver.tap(screen, INSUFFICIENT_CLOSE)?;
         pause(driver, 2)?;
         budget.limit_hit = true;
-        return Ok(Fulfillment::Nothing);
+        return Ok(Fulfillment::Skipped);
     }
     driver.tap(screen, arrow)?;
     if ingredient_batch(driver)? {
         budget.batch_done();
         Ok(Fulfillment::Crafted)
     } else {
-        Ok(Fulfillment::Blocked)
+        log(tr!("homestead-material-not-grown", item = item));
+        Ok(Fulfillment::Skipped)
     }
 }
 
@@ -703,7 +755,6 @@ fn missing_ingredient(driver: &Driver<'_>, budget: &mut Budget) -> Result<bool, 
     pause(driver, 2)?;
     let screen = driver.read()?;
     let Some(arrow) = missing_material(&screen)? else {
-        driver.back()?;
         return Ok(false);
     };
     driver.tap(&screen, arrow)?;
@@ -717,7 +768,9 @@ fn missing_ingredient(driver: &Driver<'_>, budget: &mut Budget) -> Result<bool, 
 /// Smelt, shape or refine a small batch: drag the slider, press the button,
 /// close the rewards and go back.
 fn ingredient_batch(driver: &Driver<'_>) -> Result<bool, ActionError> {
-    let Some((screen, _)) = wait_long(driver, 30, |s| find_any(s, &INGREDIENT_BUTTONS))? else {
+    // A converter loads within seconds; anything else (a field) never shows
+    // these buttons.
+    let Some((screen, _)) = wait_long(driver, 20, |s| find_any(s, &INGREDIENT_BUTTONS))? else {
         driver.back()?;
         return Ok(false);
     };
@@ -800,6 +853,17 @@ mod captures {
         check(
             "no gray button on craft",
             find_any(&craft, &GRAY_BUTTONS).unwrap().is_none(),
+        );
+        let no_recipe = load("no_recipe");
+        check("deck 0/6", read_deck(&no_recipe) == Some((0, 6)));
+        check("deck 7/7", read_deck(&craft) == Some((7, 7)));
+        check(
+            "item sweetbean candy",
+            craft_item(&no_recipe).unwrap() == "Sweetbean Candy",
+        );
+        check(
+            "item shaved ice",
+            craft_item(&craft).unwrap() == "Shaved Ice",
         );
         check(
             "kitchen list is a sub-screen",
@@ -907,6 +971,18 @@ mod tests {
     }
 
     #[test]
+    fn the_deck_setup_counter_tells_whether_a_recipe_is_set() {
+        assert_eq!(parse_deck("Deck Setup (0/6)"), Some((0, 6)));
+        assert_eq!(parse_deck("DeckSetup(7/7)"), Some((7, 7)));
+        assert_eq!(parse_deck("Deck Setup"), None);
+        assert!(recipe_missing(Some((0, 6))));
+        assert!(recipe_missing(Some((3, 6))));
+        assert!(!recipe_missing(Some((7, 7))));
+        // An unreadable counter must not block crafting on its own.
+        assert!(!recipe_missing(None));
+    }
+
+    #[test]
     fn every_batch_counts_toward_the_item_limit() {
         let mut budget = Budget::new(HomesteadSettings {
             item_limit: 20,
@@ -927,10 +1003,7 @@ mod tests {
     }
 
     #[test]
-    fn two_blocks_or_fifteen_rounds_end_the_requests() {
-        let mut run = RequestLoop::default();
-        assert!(!run.blocked());
-        assert!(run.blocked());
+    fn fifteen_rounds_end_the_requests() {
         let mut run = RequestLoop::default();
         assert_eq!((0..20).filter(|_| run.next_round()).count(), 15);
     }
