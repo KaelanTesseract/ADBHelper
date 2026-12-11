@@ -969,3 +969,4 @@ homestead-crafting-did-not-finish = Das Herstellen wurde nicht abgeschlossen.
 homestead-stamina-unreadable = Die Ausdauer war nicht sicher lesbar, daher wurde nichts mehr hergestellt; die übrigen Aufträge bleiben offen.
 homestead-no-recipe = Für { $item } ist noch kein Rezept hinterlegt; der Auftrag wird übersprungen.
 homestead-material-not-grown = Für { $item } fehlt ein Material, das sich nicht umwandeln lässt; es muss wohl erst angebaut werden. Der Auftrag wird übersprungen.
+homestead-mine-empty = In der Mine gab es noch nichts zu ernten.

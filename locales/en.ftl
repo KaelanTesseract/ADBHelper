@@ -969,3 +969,4 @@ homestead-crafting-did-not-finish = Crafting did not finish.
 homestead-stamina-unreadable = Stamina could not be read clearly, so nothing more was crafted; the remaining requests stay open.
 homestead-no-recipe = No recipe is set up for { $item } yet; skipping this request.
 homestead-material-not-grown = A material for { $item } is missing and cannot be converted; it probably has to be grown first. Skipping this request.
+homestead-mine-empty = There was nothing to harvest at the mine yet.

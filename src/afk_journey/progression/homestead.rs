@@ -457,8 +457,9 @@ fn collect_mine(driver: &Driver<'_>, log: &mut impl FnMut(String)) -> Result<(),
     let harvest = wait_long(driver, 30, |s| {
         s.template("homestead/harvest_all.png", 0..540, FULL_Y, 0.7)
     })?;
+    // The mine opened but offers no harvest: it was emptied recently.
     let Some((screen, harvest)) = harvest else {
-        log(tr!("homestead-mine-skipped").to_owned());
+        log(tr!("homestead-mine-empty").to_owned());
         return Ok(());
     };
     driver.tap(&screen, harvest)?;
@@ -873,6 +874,10 @@ mod captures {
         for (name, value) in [("wish_12k", 12_000), ("wish_14k", 14_000)] {
             let read = read_wish_points(&load(name)).unwrap();
             check(name, read == Some(value));
+        }
+        for name in ["popup_crucible", "popup_forge"] {
+            let at = missing_material(&load(name)).unwrap();
+            check(name, at.is_some());
         }
         let no_recipe = load("no_recipe");
         check("deck 0/6", read_deck(&no_recipe) == Some((0, 6)));
