@@ -969,3 +969,4 @@ app-homestead-all-stamina = Ganze Ausdauer verbrauchen
 app-homestead-goal-help = „Nur Tagesbelohnung“ hört auf, sobald der Requests-Balken 70 zeigt, das Tagesmaximum. „Ganze Ausdauer“ liefert und stellt her, bis ein ×10-Stapel (100 Ausdauer) nicht mehr hineinpasst.
 homestead-daily-goal-reached = Die Tagesbelohnung der Aufträge ist erreicht (70 Punkte).
 homestead-stamina-used-up = Die Ausdauer ist verbraucht; die übrigen Aufträge bleiben offen.
+homestead-chest-claimed = Tagesbelohnung der Aufträge abgeholt.

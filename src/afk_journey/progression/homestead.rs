@@ -159,6 +159,8 @@ const GRAY_ACTION: Point = (520, 1675);
 const INGREDIENT_ACTION: Point = (631, 1811);
 const TAP_TO_CLOSE: Point = (540, 1800);
 const REWARD_CLOSE: Point = (540, 1400);
+/// The reward chest at the right end of the Requests bar.
+const CHEST: Point = (296, 140);
 const INSUFFICIENT_CLOSE: Point = (540, 1307);
 const SLIDER: (Point, Point) = ((245, 1582), (375, 1582));
 const ACTION_BUTTONS: [&str; 3] = [
@@ -271,6 +273,53 @@ fn read_wish_points(screen: &Screen) -> Result<Option<u32>, ActionError> {
         [line] => parse_wish_points(&ocr_digits(line)),
         _ => None,
     })
+}
+
+/// What tapping the Requests bar's chest opened.
+#[derive(Debug, PartialEq, Eq)]
+enum ChestState {
+    /// "Rewards Obtained": a reward tier was claimed.
+    Rewards,
+    /// The "Daily Rewards" overview: nothing was waiting.
+    Panel,
+    Closed,
+}
+
+fn chest_state(screen: &Screen) -> ChestState {
+    let text = text_in(screen, FULL_X, 0..1000).to_lowercase();
+    // The decorative O of "Obtained" often reads as "@".
+    if text.contains("btained") {
+        ChestState::Rewards
+    } else if text.contains("daily rewards") || text.contains("deliver star") {
+        ChestState::Panel
+    } else {
+        ChestState::Closed
+    }
+}
+
+/// Taps the chest on the Requests bar and claims whatever is waiting. The
+/// chest blinks only while a tier is ready, so it is simply tapped; the
+/// overview it opens otherwise closes with a second tap.
+fn claim_chest(driver: &Driver<'_>, log: &mut impl FnMut(String)) -> Result<(), ActionError> {
+    let screen = driver.read()?;
+    driver.tap(&screen, CHEST)?;
+    pause(driver, 2)?;
+    for _ in 0..3 {
+        let screen = driver.read()?;
+        match chest_state(&screen) {
+            ChestState::Rewards => {
+                driver.tap(&screen, REWARD_CLOSE)?;
+                log(tr!("homestead-chest-claimed").to_owned());
+                pause(driver, 2)?;
+            }
+            ChestState::Panel => {
+                driver.tap(&screen, CHEST)?;
+                pause(driver, 2)?;
+            }
+            ChestState::Closed => return Ok(()),
+        }
+    }
+    Ok(())
 }
 
 /// The points on the Requests bar at the top of the Requests view.
@@ -613,8 +662,11 @@ fn deliver_visit(
     log: &mut impl FnMut(String),
 ) -> Result<Fulfillment, ActionError> {
     let mut exhausted = budget.skipped.clone();
+    claim_chest(driver, log)?;
     for _ in 0..INNER_ROUNDS {
         if daily_goal_reached(budget.settings.goal, read_bar(&driver.read()?)?) {
+            // The last delivery may have filled a tier.
+            claim_chest(driver, log)?;
             return Ok(Fulfillment::GoalReached);
         }
         let Some(selected) = select_best(driver, &exhausted)? else {
@@ -917,6 +969,22 @@ mod captures {
             let read = read_bar(&load(name)).unwrap();
             check(name, read == Some(points));
         }
+        let rewards = load("chest_rewards");
+        let panel = load("chest_panel");
+        let before = load("chest_before");
+        check(
+            "chest rewards shown",
+            chest_state(&rewards) == ChestState::Rewards,
+        );
+        check(
+            "chest panel shown",
+            chest_state(&panel) == ChestState::Panel,
+        );
+        check("chest closed", chest_state(&before) == ChestState::Closed);
+        check(
+            "bar done reads 70",
+            read_bar(&load("bar_done")).unwrap() == Some(70),
+        );
         let no_recipe = load("no_recipe");
         check("deck 0/6", read_deck(&no_recipe) == Some((0, 6)));
         check("deck 7/7", read_deck(&craft) == Some((7, 7)));

@@ -969,3 +969,4 @@ app-homestead-all-stamina = Use all Stamina
 app-homestead-goal-help = Daily reward stops once the Requests bar shows 70, the daily maximum. All Stamina keeps delivering and crafting until a x10 batch (100 Stamina) no longer fits.
 homestead-daily-goal-reached = The daily Requests reward is reached (70 points).
 homestead-stamina-used-up = The Stamina is used up; the remaining requests stay open.
+homestead-chest-claimed = Claimed the Requests daily reward.
