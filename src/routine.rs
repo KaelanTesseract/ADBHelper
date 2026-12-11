@@ -179,6 +179,35 @@ pub struct EmporiumSettings {
     pub full_price_affinity: bool,
 }
 
+/// When Homestead Requests stops crafting missing materials.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CraftStop {
+    /// After a number of crafted items.
+    #[default]
+    ItemCount,
+    /// Before the next batch would take Stamina below a target.
+    Stamina,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HomesteadSettings {
+    pub stop: CraftStop,
+    pub item_limit: u32,
+    pub stamina_target: u32,
+}
+
+impl Default for HomesteadSettings {
+    fn default() -> Self {
+        Self {
+            stop: CraftStop::ItemCount,
+            item_limit: 80,
+            stamina_target: 4000,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DiamondHourglassSettings {

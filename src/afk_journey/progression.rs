@@ -10,6 +10,7 @@ mod hero_identity;
 pub mod hero_portraits;
 pub mod hero_skills_web;
 mod hero_stats;
+mod homestead;
 pub mod scanner;
 mod shop;
 
