@@ -165,6 +165,7 @@ struct RunSettings {
     supreme: SupremeSettings,
     diamond_hourglasses: crate::routine::DiamondHourglassSettings,
     emporium: crate::routine::EmporiumSettings,
+    homestead: crate::routine::HomesteadSettings,
     guild_scan: scanner::GuildSettings,
     hero_db_max_age_days: Option<u32>,
 }
@@ -201,6 +202,7 @@ impl RunSettings {
             StageAction::HeroBoxScan => Some(GameMode::HeroBoxScan),
             StageAction::Fishing => Some(GameMode::Fishing),
             StageAction::ForgeEquipment => Some(GameMode::ForgeEquipment),
+            StageAction::HomesteadRequests => Some(GameMode::HomesteadRequests),
             StageAction::AfkRewards => Some(GameMode::AfkRewards),
             StageAction::FreeHourglasses => Some(GameMode::FreeHourglasses),
             StageAction::DiamondHourglasses => Some(GameMode::DiamondHourglasses),

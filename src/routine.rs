@@ -34,6 +34,7 @@ pub enum Action {
     HeroBoxScan,
     Fishing,
     ForgeEquipment,
+    HomesteadRequests,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -69,6 +70,7 @@ impl DailyCategory {
                 Action::BattlePassRewards,
                 Action::DailyQuestRewards,
                 Action::GuildQuestRewards,
+                Action::HomesteadRequests,
             ],
             Self::Battles => &[
                 Action::AfkStages,
@@ -122,6 +124,7 @@ impl Action {
             Self::HeroDatabase => 27,
             Self::HeroBoxScan => 28,
             Self::ForgeEquipment => 29,
+            Self::HomesteadRequests => 30,
         }
     }
 
@@ -151,6 +154,7 @@ impl Action {
             Self::HeroBoxScan => GameMode::HeroBoxScan.label(),
             Self::Fishing => GameMode::Fishing.label(),
             Self::ForgeEquipment => GameMode::ForgeEquipment.label(),
+            Self::HomesteadRequests => GameMode::HomesteadRequests.label(),
             Self::Daily => "Daily",
             Self::AfkRewards => tr!("routine-afk-rewards-2-claims"),
             Self::FreeHourglasses => tr!("routine-free-hourglasses-up-to-3"),
@@ -168,6 +172,8 @@ pub struct Routine {
     pub diamond_hourglasses: DiamondHourglassSettings,
     #[serde(default)]
     pub emporium: EmporiumSettings,
+    #[serde(default)]
+    pub homestead: HomesteadSettings,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -240,6 +246,7 @@ impl Default for Routine {
             steps: vec![Action::AfkRewards, Action::FreeHourglasses],
             diamond_hourglasses: DiamondHourglassSettings::default(),
             emporium: EmporiumSettings::default(),
+            homestead: HomesteadSettings::default(),
         }
     }
 }
@@ -360,6 +367,20 @@ pub fn custom_routine_allows(action: Action) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_old_routine_loads_with_default_homestead_settings() {
+        let routine: Routine = serde_json::from_str(r#"{"steps":["afk_rewards"]}"#).unwrap();
+        assert_eq!(routine.homestead, HomesteadSettings::default());
+    }
+
+    #[test]
+    fn homestead_requests_is_a_daily_reward_step() {
+        assert!(DailyCategory::Rewards
+            .actions()
+            .contains(&Action::HomesteadRequests));
+        assert!(custom_routine_allows(Action::HomesteadRequests));
+    }
 
     #[test]
     fn custom_routine_allows_only_rewards_heroes_and_shop_actions() {

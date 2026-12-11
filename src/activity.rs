@@ -35,6 +35,7 @@ pub enum GameMode {
     HeroBoxScan,
     Fishing,
     ForgeEquipment,
+    HomesteadRequests,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -125,6 +126,7 @@ impl GameMode {
             Self::HeroBoxScan => tr!("activity-hero-box-scan"),
             Self::Fishing => tr!("activity-fishing"),
             Self::ForgeEquipment => tr!("activity-forge-equipment"),
+            Self::HomesteadRequests => tr!("activity-homestead-requests"),
             Self::SeasonRankingRewards(RankingScope::District) => {
                 tr!("activity-season-rewards-district")
             }
@@ -170,6 +172,7 @@ impl GameMode {
                 | Self::HeroBoxScan
                 | Self::Fishing
                 | Self::ForgeEquipment
+                | Self::HomesteadRequests
         )
     }
 
@@ -492,6 +495,7 @@ fn mode_metrics(mode: GameMode, stats: &ModeStats) -> Vec<ActivityMetric> {
             GameMode::GuildScan => tr!("app-dashboard-rows-exported"),
             GameMode::Fishing => tr!("app-dashboard-caught"),
             GameMode::ForgeEquipment => tr!("app-dashboard-items-forged"),
+            GameMode::HomesteadRequests => tr!("app-dashboard-requests-delivered"),
             _ => tr!("app-dashboard-collected"),
         };
         return vec![metric(label, stats.collected)];

@@ -1315,7 +1315,8 @@ fn stage_entry_point(
             | GameMode::HeroDatabase
             | GameMode::HeroBoxScan
             | GameMode::Fishing
-            | GameMode::ForgeEquipment => {
+            | GameMode::ForgeEquipment
+            | GameMode::HomesteadRequests => {
                 return Err(tr!("afk-stages-this-is-not-an-afk-stages").into())
             }
         }));

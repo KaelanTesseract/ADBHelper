@@ -13,6 +13,8 @@ pub(crate) const DREAM_BATTLES: RangeInclusive<u32> =
 pub(crate) const DIAMOND_PURCHASES: RangeInclusive<u32> = 1..=10;
 pub(crate) const DIAMOND_BUDGET: RangeInclusive<u32> = 0..=5000;
 pub(crate) const EMPORIUM_BUDGET: RangeInclusive<u32> = 0..=100_000;
+pub(crate) const HOMESTEAD_ITEMS: RangeInclusive<u32> = 1..=1000;
+pub(crate) const HOMESTEAD_STAMINA: RangeInclusive<u32> = 0..=50_000;
 
 /// Returns `value` when it lies in `range`, otherwise a translated error that
 /// names `what` and the range.

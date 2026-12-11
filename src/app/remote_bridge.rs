@@ -194,13 +194,18 @@ impl PlayerApp {
         let (area, saved) = match command {
             RemoteCommand::SetAction(patch) => self.apply_action_patch(patch)?,
             RemoteCommand::SetDaily(dto) => {
+                let homestead = self.daily_routine.homestead;
                 self.daily_routine = daily_routine(&dto)?;
+                self.daily_routine.homestead = homestead;
                 let saved = self.daily_routine.save();
                 self.daily_settings_error = saved.clone().err();
                 (StageAction::Daily.label().to_string(), saved)
             }
             RemoteCommand::SetRoutine { id, name, routine } => {
-                let routine = custom_routine_steps(&routine)?;
+                let mut routine = custom_routine_steps(&routine)?;
+                if let Some(existing) = id.and_then(|id| self.custom_routines.get(id)) {
+                    routine.homestead = existing.routine.homestead;
+                }
                 let id = match id {
                     Some(id) => self
                         .custom_routines

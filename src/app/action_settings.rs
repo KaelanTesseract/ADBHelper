@@ -201,6 +201,17 @@ impl PlayerApp {
                                     StageAction::ForgeEquipment => {
                                         ui.label(tr!("app-action-settings-forges-every-class"));
                                     }
+                                    StageAction::HomesteadRequests => {
+                                        ui.label(tr!("app-action-settings-homestead-requests"));
+                                        ui.add_space(SpaceTokens::MD);
+                                        if super::daily_editor::show_homestead_settings(
+                                            ui,
+                                            &mut self.daily_routine.homestead,
+                                        ) {
+                                            self.daily_settings_error =
+                                                self.daily_routine.save().err();
+                                        }
+                                    }
                                     StageAction::HeroScan => {
                                         ui.label(tr!(
                                     "app-action-settings-import-the-completed-json-backup-in"

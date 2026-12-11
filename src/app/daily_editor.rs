@@ -260,6 +260,7 @@ fn routine_editor(
     let context = ui.ctx().clone();
     let mut diamond_settings = routine.diamond_hourglasses;
     let mut emporium_settings = routine.emporium;
+    let mut homestead_settings = routine.homestead;
     let mut placement = None;
     let mut remove = None;
     let reveal_id = egui::Id::unique(if custom {
@@ -374,6 +375,9 @@ fn routine_editor(
                                     ui.checkbox(&mut emporium_settings.full_price_affinity, tr!("app-daily-editor-include-full-price-affinity-items"));
                                     ui.small(tr!("app-daily-editor-enter-the-maximum-amount-of-each"));
                                 }
+                                if action == StageAction::HomesteadRequests {
+                                    show_homestead_settings(ui, &mut homestead_settings);
+                                }
                                 if action == StageAction::EssenceSwap {
                                     ui.small(tr!("app-daily-editor-place-after-emporium-to-exchange-essences"));
                                 }
@@ -439,6 +443,7 @@ fn routine_editor(
     }
     routine.diamond_hourglasses = diamond_settings;
     routine.emporium = emporium_settings;
+    routine.homestead = homestead_settings;
     if let Some((action, index)) = placement {
         if custom && !crate::routine::custom_routine_allows(action) {
             return;
@@ -639,6 +644,42 @@ mod tests {
         assert_eq!(app.custom_editor.as_ref().unwrap().name, "  ");
         assert_eq!(app.custom_routines.get(id).unwrap().name, "Dawn");
     }
+}
+
+/// The craft stop limit of Homestead Requests; true when a value changed.
+pub(super) fn show_homestead_settings(
+    ui: &mut egui::Ui,
+    settings: &mut crate::routine::HomesteadSettings,
+) -> bool {
+    use crate::routine::CraftStop;
+    let before = *settings;
+    ui.strong(tr!("app-homestead-craft-stop"));
+    ui.horizontal(|ui| {
+        ui.radio_value(
+            &mut settings.stop,
+            CraftStop::ItemCount,
+            tr!("app-homestead-item-count"),
+        );
+        ui.add_enabled(
+            settings.stop == CraftStop::ItemCount,
+            egui::DragValue::new(&mut settings.item_limit).range(limits::HOMESTEAD_ITEMS),
+        );
+    });
+    ui.horizontal(|ui| {
+        ui.radio_value(
+            &mut settings.stop,
+            CraftStop::Stamina,
+            tr!("app-homestead-stamina-down-to"),
+        );
+        ui.add_enabled(
+            settings.stop == CraftStop::Stamina,
+            egui::DragValue::new(&mut settings.stamina_target)
+                .range(limits::HOMESTEAD_STAMINA)
+                .speed(10),
+        );
+    });
+    ui.small(tr!("app-homestead-craft-stop-help"));
+    *settings != before
 }
 
 #[cfg(test)]

@@ -108,6 +108,7 @@ impl PlayerApp {
             supreme: self.supreme_settings,
             diamond_hourglasses: routine.diamond_hourglasses,
             emporium: routine.emporium,
+            homestead: routine.homestead,
             guild_scan: self.guild_scan.clone(),
             hero_db_max_age_days: self.hero_db_max_age_days,
         };
@@ -457,12 +458,16 @@ pub(super) fn run_step(
                 | StageAction::LevelUpHeroes
                 | StageAction::EquipNewEquipment
                 | StageAction::ForgeEquipment
+                | StageAction::HomesteadRequests
                 | StageAction::Emporium
                 | StageAction::SinglePull
                 | StageAction::EssenceSwap => progression::run(
                     serial,
                     mode,
-                    settings.emporium,
+                    progression::StepSettings {
+                        emporium: settings.emporium,
+                        homestead: settings.homestead,
+                    },
                     progression,
                     cancelled,
                     &mut log,

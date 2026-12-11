@@ -20,7 +20,7 @@ use crate::{
     activity::{ActivityEvent, GameMode},
     adb,
     localization::tr,
-    routine::EmporiumSettings,
+    routine::{EmporiumSettings, HomesteadSettings},
 };
 use image::{GrayImage, RgbImage};
 use std::{collections::BTreeMap, ops::Range, sync::atomic::AtomicBool};
@@ -199,10 +199,17 @@ fn blocked(state: &RunState, mode: GameMode) -> bool {
     state.pending == Some(mode)
 }
 
+/// The settings of the progression steps that have any.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct StepSettings {
+    pub emporium: EmporiumSettings,
+    pub homestead: HomesteadSettings,
+}
+
 pub fn run(
     serial: &str,
     mode: GameMode,
-    settings: EmporiumSettings,
+    settings: StepSettings,
     state: &mut RunState,
     cancelled: &AtomicBool,
     log: &mut impl FnMut(String),
@@ -223,8 +230,11 @@ pub fn run(
         GameMode::LevelUpHeroes => hall::level_up(&driver, &mut progress, log)?,
         GameMode::EquipNewEquipment => hall::equipment(&driver, &mut progress, log)?,
         GameMode::ForgeEquipment => forge::forge(&driver, &mut progress, log)?,
+        GameMode::HomesteadRequests => {
+            homestead::requests(&driver, &mut progress, settings.homestead, log)?
+        }
         GameMode::EssenceSwap => hall::swap(&driver, &mut progress, log)?,
-        GameMode::Emporium => shop::purchase(&driver, &mut progress, settings, log)?,
+        GameMode::Emporium => shop::purchase(&driver, &mut progress, settings.emporium, log)?,
         GameMode::SinglePull => shop::recruit(&driver, &mut progress, log)?,
         _ => {
             return Err(tr!(
@@ -291,7 +301,7 @@ fn connected_emulator_forge_equipment() {
     let forged = run(
         &serial,
         GameMode::ForgeEquipment,
-        EmporiumSettings::default(),
+        StepSettings::default(),
         &mut state,
         &cancelled,
         &mut |message| println!("{message}"),

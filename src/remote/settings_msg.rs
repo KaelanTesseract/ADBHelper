@@ -169,6 +169,8 @@ impl RoutineDto {
                 dream_fragments: self.emporium.dream_fragments,
                 full_price_affinity: self.emporium.full_price_affinity,
             },
+            // Not edited on the phone; the app keeps its own values.
+            homestead: crate::routine::HomesteadSettings::default(),
         })
     }
 }

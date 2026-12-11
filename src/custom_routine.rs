@@ -42,6 +42,8 @@ struct RawRoutine {
     diamond_hourglasses: DiamondHourglassSettings,
     #[serde(default)]
     emporium: EmporiumSettings,
+    #[serde(default)]
+    homestead: crate::routine::HomesteadSettings,
 }
 
 #[derive(Deserialize, Default)]
@@ -67,6 +69,7 @@ impl RawEntry {
             steps,
             diamond_hourglasses: self.routine.diamond_hourglasses,
             emporium: self.routine.emporium,
+            homestead: self.routine.homestead,
         };
         check_steps(&routine).ok()?;
         Some(CustomRoutine {
@@ -207,6 +210,16 @@ pub fn check_steps(routine: &Routine) -> Result<(), String> {
 /// Whether the diamond and Emporium budgets of `routine` lie inside the
 /// settings ranges. Shared by custom routines and the Daily.
 pub fn check_budgets(routine: &Routine) -> Result<(), String> {
+    limits::check(
+        &limits::HOMESTEAD_ITEMS,
+        routine.homestead.item_limit,
+        tr!("custom-routine-homestead-items"),
+    )?;
+    limits::check(
+        &limits::HOMESTEAD_STAMINA,
+        routine.homestead.stamina_target,
+        tr!("custom-routine-homestead-stamina"),
+    )?;
     let hourglasses = &routine.diamond_hourglasses;
     limits::check(
         &limits::DIAMOND_PURCHASES,
