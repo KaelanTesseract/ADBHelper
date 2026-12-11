@@ -313,16 +313,25 @@ fn wait_long<T>(
     mut ready: impl FnMut(&Screen) -> Result<Option<T>, ActionError>,
 ) -> Result<Option<(Screen, T)>, ActionError> {
     let deadline = Instant::now() + Duration::from_secs(seconds);
+    let mut looks = 0;
     loop {
         let screen = driver.read()?;
         if let Some(found) = ready(&screen)? {
             return Ok(Some((screen, found)));
         }
-        if Instant::now() >= deadline {
+        looks += 1;
+        if give_up(Instant::now() >= deadline, looks) {
             return Ok(None);
         }
         vision::settle_cancellable(driver.cancelled)?;
     }
+}
+
+/// Matching several templates can take longer than the whole wait on a
+/// slow machine, so the first look may still show the previous screen.
+/// Waiting ends only after the deadline and at least three looks.
+pub(super) fn give_up(past_deadline: bool, looks: u32) -> bool {
+    past_deadline && looks >= 3
 }
 
 fn pause(driver: &Driver<'_>, times: usize) -> Result<(), ActionError> {
@@ -879,6 +888,15 @@ mod captures {
             let at = missing_material(&load(name)).unwrap();
             check(name, at.is_some());
         }
+        let mut buttons: Vec<&str> = ACTION_BUTTONS.to_vec();
+        buttons.extend(GRAY_BUTTONS);
+        check(
+            "mythic make button",
+            find_any(&load("mythic_ready"), &buttons)
+                .unwrap()
+                .map(|f| f.0)
+                == Some(0),
+        );
         let no_recipe = load("no_recipe");
         check("deck 0/6", read_deck(&no_recipe) == Some((0, 6)));
         check("deck 7/7", read_deck(&craft) == Some((7, 7)));
@@ -1009,6 +1027,14 @@ mod tests {
         assert!(!recipe_missing(Some((7, 7))));
         // An unreadable counter must not block crafting on its own.
         assert!(!recipe_missing(None));
+    }
+
+    #[test]
+    fn a_wait_looks_three_times_even_when_matching_is_slow() {
+        assert!(!give_up(true, 1));
+        assert!(!give_up(true, 2));
+        assert!(give_up(true, 3));
+        assert!(!give_up(false, 10));
     }
 
     #[test]
