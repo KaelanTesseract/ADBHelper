@@ -63,6 +63,7 @@ No Rust installation is needed. Uninstall through **Windows Settings → Apps**;
 | **Arena** | Plays daily Arena battles with your in-game team. Can claim up to two additional attempts when their zero-diamond price is confirmed. |
 | **Supreme Arena** | Plays daily challenges with your three in-game formations and your selected left, middle, or right opponent. |
 | **Forge Equipment** | Opens every class in the Resonating Hall equipment view, recycles old equipment when **Recycle** is shown, and forges every item that shows **Forge** to the class's maximum forging level. When gold or crystals run out, it continues with the next class. |
+| **Homestead Requests** | Enters the Homestead, collects the mine and delivers the request with the most Wish Points first. Missing materials are crafted in x10 batches in the workshop, and ingredients that only need converting are converted. Requests without a recipe, or with a material that still has to be grown, are reported and skipped. Choose **Daily reward only** (stops when the Requests bar shows 70, the daily maximum) or **Use all Stamina** on its card. The reward chest on the Requests bar is claimed automatically. |
 
 AFK Stages, Legend Trial, Union Campaign, and Dura's Trials use their own PvE team settings. Dream Realm, Arena, and Supreme Arena use formations already configured in the game.
 
@@ -82,6 +83,7 @@ Add these steps through the **Daily** gear popup:
 | **Battle Pass rewards** | Uses Quick Claim in Noble Path to collect unlocked pass rewards. |
 | **Daily Quest rewards** | Claims completed Daily Quests and unlocked activity milestones. |
 | **Guild Quest rewards** | Uses Quick Claim to collect completed Guild Quest rewards. |
+| **Homestead Requests** | Same as the dashboard action; the goal set on its card applies. |
 
 ### Hero and shopping steps for Daily
 
@@ -123,7 +125,7 @@ Heroes are recognized by the title above their name. A hero that cannot be named
 
 ## Comp Builder
 
-The **Comp Builder** tab lets you plan team compositions. Its hero list comes from the hero database, so scan it once under **Settings → Hero database**. Add teams with **+** (up to 30), give each a name and a comment, and pick a Dream Realm boss for it. Pick an arena preset for the board, place heroes and artifacts, and use the tile tools to mark your tiles, enemy tiles and blocked tiles. **Customize Player** sets ascension and EX weapon per hero. A duplicate check warns when a hero is used in more than one team. Right-click a hero to see its skills, or the boss in the team header to see the boss skills. The **Ascensions** view lists the heroes of a team with their ascension and EX level. **Create picture** copies a picture of the team to the clipboard or saves it as a PNG, for one team or for all teams. **Save team** keeps a team in the **Saved teams** list on the left, where you can search it, load it as a new team or delete it.
+The **Comp Builder** tab lets you plan team compositions. Its hero list comes from the hero database, so scan it once under **Settings → Hero database**. Add teams with **+** (up to 30), give each a name and a comment, and pick a Dream Realm boss for it. Pick an arena preset for the board, place heroes and artifacts, and use the tile tools to mark your tiles, enemy tiles and blocked tiles. **Customize Player** sets ascension and EX weapon per hero. A duplicate check warns when a hero is used in more than one team. Right-click a hero to see its skills with their in-game icons, or the boss in the team header to see the boss skills. The **Ascensions** view lists the heroes of a team with their ascension and EX level. **Create picture** copies a picture of the team to the clipboard or saves it as a PNG, for one team or for all teams. **Save team** keeps a team in the **Saved teams** list on the left, where you can search it, load it as a new team or delete it.
 
 Pictures of artifacts and units come with ADBHelper. Phantimals and a few summons show their names until pictures are available.
 
@@ -153,7 +155,7 @@ Optional and **off by default**: while it is off, ADBHelper opens no connection 
 - **Pair:** switch on **Settings → Remote control**, then scan the QR code with your phone or open the copied link on it. Bookmark the page or add it to your home screen to open it again later.
 - **On the phone:** see the device, the running action, Daily progress and the same Activity panel as on the PC (current or last game mode and the counters per mode); start Daily, AFK Stages, Season Legend Trial, Union Campaign, Dura's Trials, Arena, Supreme Arena or Dream Realm; stop the run; view the last Daily result.
 - **Settings from the phone:** change the settings of the start-able actions, the Daily routine and your custom routines, and start custom routines. Changes are applied on the PC only while no run is active and are checked against the same limits as on the PC.
-- **PC only:** Hero Scan, Guild Manager Scan, Fishing, Forge Equipment, general settings, device connection and updates.
+- **PC only:** Hero Scan, Guild Manager Scan, Fishing, Forge Equipment, Homestead Requests, general settings, device connection and updates.
 - **Privacy:** messages pass through a small relay on dennis-guse.de and are end-to-end encrypted; the key is created on your PC and never sent to the server, and the relay stops serving every message after 5 minutes and permanently deletes it on the next request to the relay. The relay also counts how many devices use it: a separate, daily salted key is used only for a few minutes and deleted at the latest on the next request to the relay; the hourly numbers are kept 14 days, then also deleted on the next request. The relay and the phone page set no cookies (only the admin login page sets a session cookie). Details (German): [relay/PRIVACY.de.md](relay/PRIVACY.de.md).
 - **Keep the link private:** the bookmark URL contains the key to your PC. Do not sync it to shared browsers or other people's devices (bookmark sync in Chrome or iCloud copies it), and do not share screenshots of the QR code. If a phone is lost or the link was shared, choose **Generate new code**; all paired phones are disconnected.
 
