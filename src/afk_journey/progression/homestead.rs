@@ -15,17 +15,31 @@ const OUTER_ROUNDS: u32 = 15;
 /// "Insufficient resources" blocks before the action stops crafting.
 const MAX_BLOCKS: u32 = 2;
 
-/// Wish Points under a requester: digits with optional group separators.
+/// Wish Points under a requester: digits with optional group separators, or
+/// the game's shorthand such as "10K" (one decimal allowed, "1.5K").
 pub(super) fn parse_wish_points(text: &str) -> Option<u32> {
-    let digits: String = text
-        .trim()
-        .chars()
-        .filter(|c| !matches!(c, ',' | '.' | ' '))
-        .collect();
-    if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
+    let text = text.trim();
+    let (number, factor) = match text.chars().last()?.to_ascii_uppercase() {
+        'K' => (&text[..text.len() - 1], 1_000.0),
+        'M' => (&text[..text.len() - 1], 1_000_000.0),
+        _ => {
+            let digits: String = text
+                .chars()
+                .filter(|c| !matches!(c, ',' | '.' | ' '))
+                .collect();
+            if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
+                return None;
+            }
+            return digits.parse().ok();
+        }
+    };
+    let number = number.trim();
+    if number.is_empty() || !number.chars().all(|c| c.is_ascii_digit() || c == '.') {
         return None;
     }
-    digits.parse().ok()
+    let value: f64 = number.parse().ok()?;
+    let value = (value * factor).round();
+    (value <= f64::from(u32::MAX)).then_some(value as u32)
 }
 
 /// The Stamina counter reads "current/max"; only the current value counts.
@@ -200,9 +214,35 @@ fn text_in(screen: &Screen, x: Range<u32>, y: Range<u32>) -> String {
         .join("")
 }
 
-/// The Wish Points of the selected request (left "Basic Rewards" card).
-fn read_wish_points(screen: &Screen) -> Option<u32> {
-    parse_wish_points(&text_in(screen, 190..330, 745..850))
+/// The card font makes OCR read "10K" as "IOK": letters that look like
+/// digits become those digits; the K/M suffix stays.
+fn ocr_digits(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            'O' | 'o' => '0',
+            'I' | 'l' | '|' => '1',
+            other => other,
+        })
+        .collect()
+}
+
+/// The Wish Points of the selected request: the small number on the left
+/// "Basic Rewards" card, enlarged first because the full-screen OCR misses it.
+/// Exactly one line must be read, so two numbers never merge into one.
+fn read_wish_points(screen: &Screen) -> Result<Option<u32>, ActionError> {
+    let lines = crate::afk_journey::daily::crop_lines(
+        &screen.gray,
+        vision::Rect {
+            x: 190,
+            y: 745,
+            width: 140,
+            height: 105,
+        },
+    )?;
+    Ok(match lines.as_slice() {
+        [line] => parse_wish_points(&ocr_digits(&line.text)),
+        _ => None,
+    })
 }
 
 /// The Stamina counter top right of the Homestead overview.
@@ -494,7 +534,7 @@ fn select_best(
         driver.tap(&screen, *portrait)?;
         // The reward panel animates in, so the number can be blank at first.
         for _ in 0..5 {
-            if let Some(value) = read_wish_points(&driver.read()?) {
+            if let Some(value) = read_wish_points(&driver.read()?)? {
                 points[index] = Some(value);
                 break;
             }
@@ -651,15 +691,89 @@ mod captures {
     #[test]
     #[ignore = "needs Windows OCR and private captures"]
     fn captured_homestead_screens() {
-        assert!(in_homestead(&load("homestead_overview")).unwrap());
-        assert!(requests_button(&load("homestead_overview")).unwrap());
-        assert!(read_wish_points(&load("requests")).is_some());
-        assert!(quick_select(&load("request_selected")).unwrap().is_some());
-        assert!(deliver_button(&load("request_ready")).unwrap().is_some());
-        assert!(missing_material(&load("request_missing"))
-            .unwrap()
-            .is_some());
-        assert!(insufficient_resources(&load("insufficient")).unwrap());
+        let overview = load("homestead_overview");
+        let requests = load("requests");
+        let ready = load("request_ready");
+        let missing = load("request_missing");
+        let craft = load("craft_screen");
+        let mut failed = Vec::new();
+        let mut check = |name: &str, ok: bool| {
+            println!("{name}: {ok}");
+            if !ok {
+                failed.push(name.to_owned());
+            }
+        };
+        check("in_homestead", in_homestead(&overview).unwrap());
+        check(
+            "not in_homestead on requests",
+            !in_homestead(&requests).unwrap(),
+        );
+        check("requests_button", requests_button(&overview).unwrap());
+        check("stamina overview", read_stamina(&overview) == Some(5150));
+        check("stamina craft", read_stamina(&craft) == Some(5150));
+        check(
+            "wish points",
+            read_wish_points(&requests).unwrap() == Some(10_000),
+        );
+        check("quick_select", quick_select(&requests).unwrap().is_some());
+        check(
+            "no quick_select when ready",
+            quick_select(&ready).unwrap().is_none(),
+        );
+        check("deliver_button", deliver_button(&ready).unwrap().is_some());
+        check(
+            "no deliver on requests",
+            deliver_button(&requests).unwrap().is_none(),
+        );
+        check(
+            "missing_material",
+            missing_material(&missing).unwrap().is_some(),
+        );
+        check(
+            "insufficient popup",
+            insufficient_resources(&missing).unwrap(),
+        );
+        check(
+            "craft action button",
+            find_any(&craft, &ACTION_BUTTONS).unwrap().is_some(),
+        );
+        check(
+            "no gray button on craft",
+            find_any(&craft, &GRAY_BUTTONS).unwrap().is_none(),
+        );
+        check(
+            "kitchen list is a sub-screen",
+            !in_homestead(&load("kitchen_list")).unwrap(),
+        );
+        check(
+            "buildings tab",
+            find(&load("panel"), "homestead/buildings_tab.png")
+                .unwrap()
+                .is_some(),
+        );
+        check(
+            "mine card",
+            load("buildings_scroll_1")
+                .template("homestead/mine_building.png", FULL_X, FULL_Y, 0.75)
+                .unwrap()
+                .is_some(),
+        );
+        check(
+            "mine go",
+            find(&load("mine_selected"), "homestead/mine_go_button.png")
+                .unwrap()
+                .is_some(),
+        );
+        let harvest = load("mine_harvest");
+        check(
+            "harvest all",
+            harvest
+                .template("homestead/harvest_all.png", 0..540, FULL_Y, 0.7)
+                .unwrap()
+                .is_some(),
+        );
+        check("in homestead at the mine", in_homestead(&harvest).unwrap());
+        assert!(failed.is_empty(), "failed: {failed:?}");
     }
 }
 
@@ -673,6 +787,22 @@ mod tests {
         assert_eq!(parse_wish_points(" 1,200 "), Some(1200));
         assert_eq!(parse_wish_points(""), None);
         assert_eq!(parse_wish_points("12a0"), None);
+    }
+
+    #[test]
+    fn card_ocr_letters_become_digits() {
+        assert_eq!(parse_wish_points(&ocr_digits("IOK")), Some(10_000));
+        assert_eq!(parse_wish_points(&ocr_digits("l200 ")), Some(1200));
+        assert_eq!(parse_wish_points(&ocr_digits("1OaK")), None);
+    }
+
+    #[test]
+    fn wish_points_read_the_k_and_m_shorthand() {
+        assert_eq!(parse_wish_points("10K"), Some(10_000));
+        assert_eq!(parse_wish_points("1.5k"), Some(1_500));
+        assert_eq!(parse_wish_points("2M"), Some(2_000_000));
+        assert_eq!(parse_wish_points("K"), None);
+        assert_eq!(parse_wish_points("1.2.3K"), None);
     }
 
     #[test]
