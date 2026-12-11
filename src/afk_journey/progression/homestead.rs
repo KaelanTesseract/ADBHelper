@@ -286,14 +286,21 @@ pub(super) fn requests(
     settings: HomesteadSettings,
     log: &mut impl FnMut(String),
 ) -> Result<(), ActionError> {
+    let mut entered = false;
     let result = (|| {
         enter_homestead(driver, log)?;
+        entered = true;
         progress.entered();
         collect_mine(driver, log)?;
         deliver_requests(driver, progress, settings, log)
     })();
-    // Back to the world in any case, so the next step starts from a known screen.
-    let back = leave_homestead(driver, log);
+    // Back to the world in any case, so the next step starts from a known
+    // screen. Without the Homestead ever shown, plain navigation does it.
+    let back = if entered {
+        leave_homestead(driver, log)
+    } else {
+        common::navigate_to_current_overview(driver.serial, driver.cancelled, log).map(|_| ())
+    };
     result.and(back)
 }
 
@@ -415,7 +422,6 @@ enum Fulfillment {
     Crafted,
     Blocked,
     Nothing,
-    Stopped,
 }
 
 /// Running totals of one Homestead Requests run.
@@ -426,12 +432,40 @@ struct Budget {
     /// Set on the Homestead overview before each Requests visit, where the
     /// Stamina counter shows.
     may_craft: bool,
+    /// A request needed crafting while crafting was off.
+    limit_hit: bool,
+    /// The last Stamina check could not confirm a value.
+    stamina_unreadable: bool,
 }
 
 impl Budget {
+    fn new(settings: HomesteadSettings) -> Self {
+        Self {
+            settings,
+            crafted: 0,
+            run: RequestLoop::default(),
+            may_craft: true,
+            limit_hit: false,
+            stamina_unreadable: false,
+        }
+    }
+
+    /// Counts a finished batch, x10 item or ingredient alike.
+    fn batch_done(&mut self) {
+        self.crafted += BATCH_ITEMS;
+    }
+
+    /// Whether another batch may start in this round: crafting is on and the
+    /// item limit is not reached.
+    fn may_start_batch(&self) -> bool {
+        self.may_craft
+            && !(self.settings.stop == CraftStop::ItemCount
+                && self.crafted >= self.settings.item_limit)
+    }
+
     /// Whether the next crafting batch must not run; reads Stamina only in
     /// Stamina mode, on whatever screen shows the counter.
-    fn exhausted(&self, driver: &Driver<'_>) -> Result<bool, ActionError> {
+    fn exhausted(&mut self, driver: &Driver<'_>) -> Result<bool, ActionError> {
         let stamina = match self.settings.stop {
             CraftStop::ItemCount => None,
             CraftStop::Stamina => {
@@ -439,10 +473,12 @@ impl Budget {
                 for _ in 0..5 {
                     reads.push(read_stamina(&driver.read()?));
                     if let Some(value) = agreed(reads.iter().copied()) {
+                        self.stamina_unreadable = false;
                         return Ok(stop_crafting(self.settings, self.crafted, Some(value)));
                     }
                     pause(driver, 1)?;
                 }
+                self.stamina_unreadable = true;
                 None
             }
         };
@@ -456,12 +492,7 @@ fn deliver_requests(
     settings: HomesteadSettings,
     log: &mut impl FnMut(String),
 ) -> Result<(), ActionError> {
-    let mut budget = Budget {
-        settings,
-        crafted: 0,
-        run: RequestLoop::default(),
-        may_craft: true,
-    };
+    let mut budget = Budget::new(settings);
     while budget.run.next_round() {
         budget.may_craft = !budget.exhausted(driver)?;
         let screen = driver.read()?;
@@ -481,13 +512,13 @@ fn deliver_requests(
                 }
                 enter_homestead(driver, log)?;
             }
-            Fulfillment::Stopped => {
-                log(tr!("homestead-craft-limit-reached").to_owned());
-                driver.back()?;
-                return Ok(());
-            }
             Fulfillment::Delivered | Fulfillment::Nothing => {
-                log(tr!("homestead-no-requests-left").to_owned());
+                log(match (budget.limit_hit, budget.stamina_unreadable) {
+                    (true, true) => tr!("homestead-stamina-unreadable"),
+                    (true, false) => tr!("homestead-craft-limit-reached"),
+                    (false, _) => tr!("homestead-no-requests-left"),
+                }
+                .to_owned());
                 driver.back()?;
                 return Ok(());
             }
@@ -532,9 +563,13 @@ fn select_best(
         }
         let screen = driver.read()?;
         driver.tap(&screen, *portrait)?;
-        // The reward panel animates in, so the number can be blank at first.
+        // The reward panel animates in and can still show the previous
+        // requester's number, so two reads must agree.
+        pause(driver, 1)?;
+        let mut reads = Vec::new();
         for _ in 0..5 {
-            if let Some(value) = read_wish_points(&driver.read()?)? {
+            reads.push(read_wish_points(&driver.read()?)?);
+            if let Some(value) = agreed(reads.iter().copied()) {
                 points[index] = Some(value);
                 break;
             }
@@ -563,8 +598,12 @@ fn fulfill_selected(
     pause(driver, 2)?;
     let screen = driver.read()?;
     if let Some(arrow) = missing_material(&screen)? {
-        if !budget.may_craft {
-            return Ok(Fulfillment::Stopped);
+        if !budget.may_start_batch() {
+            // Skip this request; others may still be deliverable from stock.
+            budget.limit_hit = true;
+            driver.tap(&screen, INSUFFICIENT_CLOSE)?;
+            pause(driver, 2)?;
+            return Ok(Fulfillment::Nothing);
         }
         driver.tap(&screen, arrow)?;
         pause(driver, 2)?;
@@ -599,11 +638,16 @@ fn craft_to_max(
         .ok_or_else(|| tr!("homestead-crafting-screen-did-not-load").to_owned())?;
     pause(driver, 2)?;
     if found == insufficient {
-        return insufficient_popup(driver, &screen);
+        return insufficient_popup(driver, budget, &screen);
     }
     if gray(found) {
-        missing_ingredient(driver)?;
-        return Ok(Fulfillment::Crafted);
+        // Nothing crafted counts as a block, so an ingredient that cannot be
+        // made here ends the action after two tries instead of spinning.
+        return Ok(if missing_ingredient(driver, budget)? {
+            Fulfillment::Crafted
+        } else {
+            Fulfillment::Blocked
+        });
     }
     for _ in 0..2 {
         driver.tap(&screen, MULTIPLIER)?;
@@ -614,44 +658,60 @@ fn craft_to_max(
     let (screen, (found, _)) = wait_long(driver, 30, |s| find_any(s, &blocking))?
         .ok_or_else(|| tr!("homestead-crafting-did-not-finish").to_owned())?;
     if found == insufficient {
-        return insufficient_popup(driver, &screen);
+        return insufficient_popup(driver, budget, &screen);
     }
-    budget.crafted += BATCH_ITEMS;
+    budget.batch_done();
     log(tr!("homestead-crafted-batch").to_owned());
-    if gray(found) && !budget.exhausted(driver)? {
-        missing_ingredient(driver)?;
+    if gray(found) && budget.may_start_batch() && !budget.exhausted(driver)? {
+        missing_ingredient(driver, budget)?;
     }
     Ok(Fulfillment::Crafted)
 }
 
 /// The "Insufficient resources" modal links to the building that makes the
 /// missing material; without a link it can only be closed.
-fn insufficient_popup(driver: &Driver<'_>, screen: &Screen) -> Result<Fulfillment, ActionError> {
+fn insufficient_popup(
+    driver: &Driver<'_>,
+    budget: &mut Budget,
+    screen: &Screen,
+) -> Result<Fulfillment, ActionError> {
     let Some(arrow) = missing_material(screen)? else {
         driver.tap(screen, INSUFFICIENT_CLOSE)?;
         pause(driver, 2)?;
         return Ok(Fulfillment::Blocked);
     };
+    if !budget.may_start_batch() {
+        driver.tap(screen, INSUFFICIENT_CLOSE)?;
+        pause(driver, 2)?;
+        budget.limit_hit = true;
+        return Ok(Fulfillment::Nothing);
+    }
     driver.tap(screen, arrow)?;
     if ingredient_batch(driver)? {
+        budget.batch_done();
         Ok(Fulfillment::Crafted)
     } else {
         Ok(Fulfillment::Blocked)
     }
 }
 
-/// A grey action button: its popup leads to the missing ingredient.
-fn missing_ingredient(driver: &Driver<'_>) -> Result<(), ActionError> {
+/// A grey action button: its popup leads to the missing ingredient. True
+/// when an ingredient batch was made.
+fn missing_ingredient(driver: &Driver<'_>, budget: &mut Budget) -> Result<bool, ActionError> {
     let screen = driver.read()?;
     driver.tap(&screen, GRAY_ACTION)?;
     pause(driver, 2)?;
     let screen = driver.read()?;
     let Some(arrow) = missing_material(&screen)? else {
         driver.back()?;
-        return Ok(());
+        return Ok(false);
     };
     driver.tap(&screen, arrow)?;
-    ingredient_batch(driver).map(|_| ())
+    let made = ingredient_batch(driver)?;
+    if made {
+        budget.batch_done();
+    }
+    Ok(made)
 }
 
 /// Smelt, shape or refine a small batch: drag the slider, press the button,
@@ -844,6 +904,26 @@ mod tests {
         assert!(!stop_crafting(stamina, 0, Some(4100)));
         assert!(stop_crafting(stamina, 0, Some(4099)));
         assert!(stop_crafting(stamina, 0, None));
+    }
+
+    #[test]
+    fn every_batch_counts_toward_the_item_limit() {
+        let mut budget = Budget::new(HomesteadSettings {
+            item_limit: 20,
+            ..HomesteadSettings::default()
+        });
+        assert!(budget.may_start_batch());
+        budget.batch_done();
+        assert!(budget.may_start_batch());
+        budget.batch_done();
+        assert!(!budget.may_start_batch());
+    }
+
+    #[test]
+    fn no_batch_starts_once_crafting_is_off_for_the_round() {
+        let mut budget = Budget::new(HomesteadSettings::default());
+        budget.may_craft = false;
+        assert!(!budget.may_start_batch());
     }
 
     #[test]
