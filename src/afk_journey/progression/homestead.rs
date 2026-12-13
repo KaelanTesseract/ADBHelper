@@ -23,15 +23,6 @@ pub(super) fn recipe_missing(deck: Option<(u32, u32)>) -> bool {
 
 /// Every crafting batch runs at x10 and costs the same Stamina.
 const BATCH_STAMINA: u32 = 100;
-/// The Requests bar's daily maximum.
-const DAILY_POINTS: u32 = 70;
-/// The "66/5" text on the Requests bar.
-const BAR_TEXT: vision::Rect = vision::Rect {
-    x: 100,
-    y: 125,
-    width: 170,
-    height: 55,
-};
 /// Requests rounds before the action gives up, as in the Python original.
 const OUTER_ROUNDS: u32 = 15;
 
@@ -107,21 +98,10 @@ pub(super) fn stop_crafting(stamina: Option<u32>) -> bool {
     stamina.is_none_or(|value| value < BATCH_STAMINA)
 }
 
-/// "66/5" on the Requests bar: the first number, the points. OCR often
-/// drops the slash ("66 5") or adds a dash in front.
-pub(super) fn parse_bar(text: &str) -> Option<u32> {
-    let text = ocr_digits(text);
-    let start = text.find(|c: char| c.is_ascii_digit())?;
-    let digits: String = text[start..]
-        .chars()
-        .take_while(char::is_ascii_digit)
-        .collect();
-    digits.parse().ok()
-}
-
-/// Whether the run is done for the day; an unreadable bar is not.
-pub(super) fn daily_goal_reached(goal: HomesteadGoal, points: Option<u32>) -> bool {
-    goal == HomesteadGoal::DailyReward && points.is_some_and(|points| points >= DAILY_POINTS)
+/// Whether the run is done for the day: the daily goal is set and the bar
+/// shows its check mark, which appears once the last tier is claimed.
+pub(super) fn daily_goal_reached(goal: HomesteadGoal, bar_done: bool) -> bool {
+    goal == HomesteadGoal::DailyReward && bar_done
 }
 
 /// Bounds the Requests rounds; skipped requests keep it from spinning on
@@ -322,15 +302,18 @@ fn claim_chest(driver: &Driver<'_>, log: &mut impl FnMut(String)) -> Result<(), 
     Ok(())
 }
 
-/// The points on the Requests bar at the top of the Requests view.
-/// Plain OCR reads it best; the white strokes alone are the fallback.
-fn read_bar(screen: &Screen) -> Result<Option<u32>, ActionError> {
-    let plain = crate::afk_journey::daily::crop_lines(&screen.gray, BAR_TEXT)?;
-    if let Some(points) = plain.iter().find_map(|line| parse_bar(&line.text)) {
-        return Ok(Some(points));
-    }
-    let white = white_text(screen, BAR_TEXT)?;
-    Ok(white.iter().find_map(|line| parse_bar(line)))
+/// The green check mark that replaces the chest on the Requests bar once
+/// every daily tier is claimed. The bar's numbers are not read: OCR drops
+/// digits or the slash ("58/70" read as "70" stopped a run early).
+fn daily_done(screen: &Screen) -> Result<bool, ActionError> {
+    Ok(screen
+        .template(
+            "homestead/requests_bar_done.png",
+            200..400,
+            60..220,
+            CONFIDENCE,
+        )?
+        .is_some())
 }
 
 /// "Deck Setup (a/b)" above the process cards of a workshop.
@@ -664,9 +647,7 @@ fn deliver_visit(
     let mut exhausted = budget.skipped.clone();
     claim_chest(driver, log)?;
     for _ in 0..INNER_ROUNDS {
-        if daily_goal_reached(budget.settings.goal, read_bar(&driver.read()?)?) {
-            // The last delivery may have filled a tier.
-            claim_chest(driver, log)?;
+        if daily_goal_reached(budget.settings.goal, daily_done(&driver.read()?)?) {
             return Ok(Fulfillment::GoalReached);
         }
         let Some(selected) = select_best(driver, &exhausted)? else {
@@ -676,7 +657,9 @@ fn deliver_visit(
             Fulfillment::Nothing => {
                 exhausted.insert(selected);
             }
-            Fulfillment::Delivered => {}
+            // A delivery may fill a tier; claiming the last one shows the
+            // check mark that ends a daily run.
+            Fulfillment::Delivered => claim_chest(driver, log)?,
             Fulfillment::Skipped => {
                 budget.skipped.insert(selected);
                 return Ok(Fulfillment::Skipped);
@@ -965,10 +948,12 @@ mod captures {
                 .map(|f| f.0)
                 == Some(0),
         );
-        for (name, points) in [("bar_66", 66), ("bar_70", 70), ("bar_70_glow", 70)] {
-            let read = read_bar(&load(name)).unwrap();
-            check(name, read == Some(points));
+        // Only the check mark after the last tier counts; a bar at 70 whose
+        // chest still waits, or any lower bar, is not done.
+        for name in ["bar_66", "bar_70", "bar_70_glow", "chest_before"] {
+            check(name, !daily_done(&load(name)).unwrap());
         }
+        check("bar done check", daily_done(&load("bar_done")).unwrap());
         let rewards = load("chest_rewards");
         let panel = load("chest_panel");
         let before = load("chest_before");
@@ -981,10 +966,6 @@ mod captures {
             chest_state(&panel) == ChestState::Panel,
         );
         check("chest closed", chest_state(&before) == ChestState::Closed);
-        check(
-            "bar done reads 70",
-            read_bar(&load("bar_done")).unwrap() == Some(70),
-        );
         let no_recipe = load("no_recipe");
         check("deck 0/6", read_deck(&no_recipe) == Some((0, 6)));
         check("deck 7/7", read_deck(&craft) == Some((7, 7)));
@@ -1099,16 +1080,11 @@ mod tests {
     }
 
     #[test]
-    fn the_daily_goal_is_the_bar_at_seventy() {
-        assert_eq!(parse_bar("66/5"), Some(66));
-        assert_eq!(parse_bar("7O/5"), Some(70));
-        assert_eq!(parse_bar("-66 5"), Some(66));
-        assert_eq!(parse_bar("/"), None);
+    fn only_the_daily_goal_stops_on_the_check_mark() {
         let daily = HomesteadGoal::DailyReward;
-        assert!(!daily_goal_reached(daily, Some(69)));
-        assert!(daily_goal_reached(daily, Some(70)));
-        assert!(!daily_goal_reached(daily, None));
-        assert!(!daily_goal_reached(HomesteadGoal::AllStamina, Some(70)));
+        assert!(daily_goal_reached(daily, true));
+        assert!(!daily_goal_reached(daily, false));
+        assert!(!daily_goal_reached(HomesteadGoal::AllStamina, true));
     }
 
     #[test]
