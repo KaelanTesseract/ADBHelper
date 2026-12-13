@@ -950,10 +950,14 @@ mod captures {
         );
         // Only the check mark after the last tier counts; a bar at 70 whose
         // chest still waits, or any lower bar, is not done.
-        for name in ["bar_66", "bar_70", "bar_70_glow", "chest_before"] {
+        for name in ["bar_58", "bar_66", "bar_70", "bar_70_glow", "chest_before"] {
             check(name, !daily_done(&load(name)).unwrap());
         }
         check("bar done check", daily_done(&load("bar_done")).unwrap());
+        check(
+            "bar done in a run",
+            daily_done(&load("bar_done_run")).unwrap(),
+        );
         let rewards = load("chest_rewards");
         let panel = load("chest_panel");
         let before = load("chest_before");
