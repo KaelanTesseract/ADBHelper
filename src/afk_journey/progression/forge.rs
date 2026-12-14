@@ -12,14 +12,43 @@ const FORGE_ROUNDS: usize = 8;
 /// "Forgeable" heading. The dialog grows with the item's stat count.
 const DIALOG_CLOSE_X: u32 = 962;
 const DIALOG_CLOSE_ABOVE_HEADING: u32 = 18;
-/// "Forge" labels below the six item cards of a class.
-const ITEM_LABELS_Y: std::ops::Range<u32> = 1460..1540;
+/// Centres of the six item cards of a class, left to right.
+const ITEM_SLOTS_X: [u32; 6] = [148, 306, 464, 624, 782, 940];
+/// The green "Forge" label strip below the item cards.
+const ITEM_LABELS_Y: std::ops::Range<u32> = 1478..1514;
+/// Share of green pixels that marks a label; a card without one has none.
+const LABEL_GREEN_SHARE: f32 = 0.5;
 
-/// The green "Forge" label below an item that can still be forged.
+/// Cards that show the green "Forge" label. Read by colour, not OCR: OCR
+/// joins two neighbouring labels into one "Forge Forge" line and missed both.
+fn forgeable_slots(color: &image::RgbImage) -> Vec<usize> {
+    ITEM_SLOTS_X
+        .iter()
+        .enumerate()
+        .filter(|&(_, &x)| {
+            let mut green = 0u32;
+            let mut total = 0u32;
+            for y in ITEM_LABELS_Y.step_by(2) {
+                for px in (x - 50..x + 50).step_by(2) {
+                    let [r, g, b] = color.get_pixel(px, y).0;
+                    total += 1;
+                    if g > 120 && g > r.saturating_add(40) && g > b.saturating_add(40) {
+                        green += 1;
+                    }
+                }
+            }
+            green as f32 >= total as f32 * LABEL_GREEN_SHARE
+        })
+        .map(|(slot, _)| slot)
+        .collect()
+}
+
+/// The first item that can still be forged.
 fn forgeable_item(screen: &Screen) -> Option<Point> {
-    screen
-        .line(30..1050, ITEM_LABELS_Y, |value| value == "forge")
-        .map(|line| line.center())
+    let middle = (ITEM_LABELS_Y.start + ITEM_LABELS_Y.end) / 2;
+    forgeable_slots(&screen.color)
+        .first()
+        .map(|&slot| (ITEM_SLOTS_X[slot], middle))
 }
 
 /// The button above the class banner reads "Recycle" while old items wait
@@ -198,6 +227,29 @@ fn forge_class(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A class screen whose cards at the given slots carry the green label.
+    fn labels_at(slots: &[usize]) -> image::RgbImage {
+        let mut color = image::RgbImage::from_pixel(1080, 1920, image::Rgb([246, 241, 235]));
+        for &slot in slots {
+            let x = ITEM_SLOTS_X[slot];
+            for y in 1482..1514 {
+                for dx in 0..140 {
+                    color.put_pixel(x - 70 + dx, y, image::Rgb([123, 176, 123]));
+                }
+            }
+        }
+        color
+    }
+
+    #[test]
+    fn neighbouring_forge_labels_are_all_found() {
+        // OCR reads two adjacent labels as one "Forge Forge" line; the colour
+        // check sees every card on its own.
+        assert_eq!(forgeable_slots(&labels_at(&[3, 4])), vec![3, 4]);
+        assert_eq!(forgeable_slots(&labels_at(&[0, 1, 2, 3, 4, 5])).len(), 6);
+        assert!(forgeable_slots(&labels_at(&[])).is_empty());
+    }
     use crate::afk_journey::progression::captured_in;
 
     fn capture(name: &str) -> Screen {
@@ -210,7 +262,7 @@ mod tests {
         let class = capture("forge_class_recycle");
         assert!(equipment_class(&class, "warrior"));
         assert!(recycle_button(&class).is_some());
-        assert!(forgeable_item(&class).is_some());
+        assert_eq!(forgeable_slots(&class.color), vec![0, 3, 5]);
         assert!(!forge_dialog(&class));
 
         let station = capture("forge_class_forge_button");
@@ -219,7 +271,7 @@ mod tests {
             recycle_button(&station).is_none(),
             "the forge station is not Recycle"
         );
-        assert!(forgeable_item(&station).is_some());
+        assert_eq!(forgeable_slots(&station.color), vec![3, 5]);
 
         let dialog = capture("forge_dialog");
         assert!(forge_dialog(&dialog));
@@ -249,7 +301,7 @@ mod tests {
         // Forging replaced two items; they now wait in Recycle.
         let forged = capture("forge_class_after_forging");
         assert!(equipment_class(&forged, "warrior"));
-        assert!(forgeable_item(&forged).is_none());
+        assert!(forgeable_slots(&forged.color).is_empty());
         assert!(recycle_button(&forged).is_some());
 
         assert!(obtained_close(&capture("forge_obtained")).is_some());
