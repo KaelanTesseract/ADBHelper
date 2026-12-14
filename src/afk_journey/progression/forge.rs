@@ -272,6 +272,9 @@ mod tests {
             "the forge station is not Recycle"
         );
         assert_eq!(forgeable_slots(&station.color), vec![3, 5]);
+        // Four neighbouring labels, which OCR read as one line and skipped.
+        let adjacent = capture("forge_class_adjacent");
+        assert_eq!(forgeable_slots(&adjacent.color), vec![2, 3, 4, 5]);
 
         let dialog = capture("forge_dialog");
         assert!(forge_dialog(&dialog));
