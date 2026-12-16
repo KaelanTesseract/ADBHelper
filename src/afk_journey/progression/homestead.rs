@@ -357,9 +357,24 @@ fn craft_item(screen: &Screen) -> Result<String, ActionError> {
     Ok(white_text(screen, rect)?.join(" "))
 }
 
-/// The Stamina counter top right of the Homestead overview.
+/// The Stamina counter ("5000/5000") top right of the Homestead overview.
+const STAMINA_TEXT: vision::Rect = vision::Rect {
+    x: 740,
+    y: 10,
+    width: 240,
+    height: 65,
+};
+
+/// The Stamina counter top right of the Homestead overview. The full-screen
+/// OCR misses its orange digits on the dark night sky, so the counter is
+/// also read on its own, enlarged.
 fn read_stamina(screen: &Screen) -> Option<u32> {
-    parse_stamina(&text_in(screen, 760..950, 15..70))
+    parse_stamina(&text_in(screen, 760..950, 15..70)).or_else(|| {
+        crate::afk_journey::daily::crop_lines(&screen.gray, STAMINA_TEXT)
+            .ok()?
+            .iter()
+            .find_map(|line| parse_stamina(&line.text))
+    })
 }
 
 // ------------------------------------------------------------------------
@@ -957,6 +972,15 @@ mod captures {
         check(
             "bar done in a run",
             daily_done(&load("bar_done_run")).unwrap(),
+        );
+        // Orange digits on a dark night sky: the full-screen OCR missed them.
+        check(
+            "stamina on a dark sky",
+            read_stamina(&load("stamina_5000")) == Some(5000),
+        );
+        check(
+            "stamina on a light sky",
+            read_stamina(&load("homestead_overview")) == Some(5150),
         );
         let rewards = load("chest_rewards");
         let panel = load("chest_panel");
