@@ -95,6 +95,7 @@ Verfügbare Events zuerst umsetzen. Titan Reaver und Synergy & CC benötigen die
 
 ## Release-Stand
 
+- 0.8.8: Fix: Homestead Requests lieferte nur einmal – Ausdauer auf dunklem Nachthimmel, bei 4800 und in der Werkstatt jetzt lesbar; das neue „Process Cards aufwerten?“-Fenster wird abgelehnt und gemeldet. [GitHub-Release](https://github.com/KaelanTesseract/ADBHelper/releases/tag/v0.8.8)
 - 0.8.7: Fix: Noble Tavern · Single Pull hing an der Frage, ob ein Held auf Höchststufe auf der Wunschliste bleiben soll („Continue“ steht jetzt links); die App tippt „Continue“ und meldet, dass die Wunschliste angepasst werden sollte. [GitHub-Release](https://github.com/KaelanTesseract/ADBHelper/releases/tag/v0.8.7)
 - 0.8.6: Fix: Forge Equipment übersah herstellbare Teile, wenn ihre „Forge“-Schilder direkt nebeneinander lagen; die Schilder werden jetzt an ihrer grünen Farbe erkannt. [GitHub-Release](https://github.com/KaelanTesseract/ADBHelper/releases/tag/v0.8.6)
 - 0.8.5: Fix: „Nur Tagesbelohnung“ hörte bei Homestead Requests zu früh auf (Balken 58/70 als 70 gelesen); das Tagesziel gilt jetzt erst beim grünen Haken nach der letzten Stufe, die Truhe wird nach jeder Lieferung abgeholt. [GitHub-Release](https://github.com/KaelanTesseract/ADBHelper/releases/tag/v0.8.5)
