@@ -295,6 +295,7 @@ shop-could-not-verify-noble-tavern = Could not verify Noble Tavern.
 shop-could-not-find-all-hero-recruitment = Could not find All-Hero Recruitment.
 shop-could-not-verify-the-recruitment-options = Could not verify the recruitment options.
 shop-the-invite-letter-consumption-could-not = The Invite Letter consumption could not be confirmed.
+shop-wish-list-hero-at-highest-tier = A hero on your Wish List has reached the highest tier. Please update your Wish List; the pull continues.
 
 ## recovery
 

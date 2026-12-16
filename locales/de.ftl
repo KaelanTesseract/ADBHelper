@@ -295,6 +295,7 @@ shop-could-not-verify-noble-tavern = Noble Tavern konnte nicht eindeutig erkannt
 shop-could-not-find-all-hero-recruitment = All-Hero Recruitment konnte nicht gefunden werden.
 shop-could-not-verify-the-recruitment-options = Die Rekrutierungsoptionen konnten nicht eindeutig erkannt werden.
 shop-the-invite-letter-consumption-could-not = Der Verbrauch des Invite Letters konnte nicht bestätigt werden.
+shop-wish-list-hero-at-highest-tier = Ein Held auf deiner Wunschliste hat die höchste Stufe erreicht. Bitte passe deine Wunschliste an; der Zug wird fortgesetzt.
 
 ## recovery
 

@@ -783,6 +783,7 @@ pub(super) fn recruit(
         });
         if max_warning && !dismissed_max {
             if let Some(button) = max_hero_continue(&current)? {
+                log(tr!("shop-wish-list-hero-at-highest-tier").into());
                 driver.tap(&current, button)?;
                 dismissed_max = true;
                 continue;
