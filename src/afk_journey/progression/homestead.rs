@@ -357,6 +357,16 @@ fn craft_item(screen: &Screen) -> Result<String, ActionError> {
     Ok(white_text(screen, rect)?.join(" "))
 }
 
+/// The cross of "You have Process Cards available to upgrade. Upgrade now?"
+const PROCESS_CARDS_DECLINE: Point = (636, 1272);
+
+/// The prompt to upgrade Process Cards that can open on the way to a
+/// workshop.
+fn process_cards_prompt(screen: &Screen) -> bool {
+    let text = crate::afk_journey::text_match::ascii_key(&text_in(screen, FULL_X, 820..1060));
+    text.contains("processcards") && text.contains("upgrade")
+}
+
 /// The Stamina counter ("5000/5000") top right of the Homestead overview.
 const STAMINA_TEXT: vision::Rect = vision::Rect {
     x: 740,
@@ -768,7 +778,21 @@ fn craft_to_max(
         (ACTION_BUTTONS.len()..ACTION_BUTTONS.len() + GRAY_BUTTONS.len()).contains(&index)
     };
     let insufficient = blocking.len() - 1;
-    let Some((_, (found, _))) = wait_long(driver, 30, |s| find_any(s, &blocking))? else {
+    let mut declined = false;
+    let Some((_, (found, _))) = wait_long(driver, 30, |s| {
+        if process_cards_prompt(s) {
+            // Upgrading spends resources, so the prompt is declined and only
+            // reported; the workshop opens behind it.
+            if !declined {
+                log(tr!("homestead-process-cards-upgradable").to_owned());
+                declined = true;
+            }
+            driver.tap(s, PROCESS_CARDS_DECLINE)?;
+            return Ok(None);
+        }
+        find_any(s, &blocking)
+    })?
+    else {
         log(tr!("homestead-crafting-screen-did-not-load").to_owned());
         return Ok(Fulfillment::Skipped);
     };
@@ -981,6 +1005,14 @@ mod captures {
         check(
             "stamina on a light sky",
             read_stamina(&load("homestead_overview")) == Some(5150),
+        );
+        check(
+            "process cards prompt",
+            process_cards_prompt(&load("process_cards")),
+        );
+        check(
+            "no process cards prompt on the workshop",
+            !process_cards_prompt(&load("craft_screen")),
         );
         let rewards = load("chest_rewards");
         let panel = load("chest_panel");

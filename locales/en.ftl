@@ -959,6 +959,7 @@ homestead-no-requests-left = No more requests to deliver.
 homestead-request-delivered = Delivered a request.
 homestead-crafted-batch = Crafted a x10 batch.
 homestead-crafting-screen-did-not-load = The crafting screen did not load.
+homestead-process-cards-upgradable = You have Process Cards to upgrade. ADBHelper skipped the upgrade; upgrade them in the game when you like.
 homestead-crafting-did-not-finish = Crafting did not finish.
 homestead-stamina-unreadable = Stamina could not be read clearly, so nothing more was crafted; the remaining requests stay open.
 homestead-no-recipe = No recipe is set up for { $item } yet; skipping this request.
