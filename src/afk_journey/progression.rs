@@ -336,3 +336,22 @@ fn connected_emulator_homestead_requests() {
     .unwrap();
     println!("delivered {delivered} requests");
 }
+
+#[test]
+#[ignore = "spends one Invite Letter on a single Noble Tavern pull on a connected device"]
+fn connected_emulator_single_pull() {
+    let serial = std::env::var("ADBHELPER_TEST_SERIAL").unwrap();
+    let cancelled = AtomicBool::new(false);
+    let mut state = RunState::default();
+    let pulled = run(
+        &serial,
+        GameMode::SinglePull,
+        StepSettings::default(),
+        &mut state,
+        &cancelled,
+        &mut |message| println!("{message}"),
+        &mut |event| println!("{event:?}"),
+    )
+    .unwrap();
+    println!("pulled {pulled}");
+}

@@ -737,6 +737,18 @@ fn open_all_hero(driver: &Driver<'_>, log: &mut impl FnMut(String)) -> Result<Sc
         .map_err(ActionError::from)
 }
 
+/// "Continue" in the warning about a hero at the highest tier. The game
+/// moved it to the left of "Edit Heroes", so the whole dialog width is
+/// searched.
+fn max_hero_continue(screen: &Screen) -> Result<Option<Point>, ActionError> {
+    screen.template(
+        "dailies/noble_tavern/maxed_hero_continue.png",
+        60..1020,
+        930..1680,
+        0.9,
+    )
+}
+
 pub(super) fn recruit(
     driver: &Driver<'_>,
     progress: &mut Progress<'_>,
@@ -770,12 +782,7 @@ pub(super) fn recruit(
                 && (label.contains("hero") || label.contains("ascension"))
         });
         if max_warning && !dismissed_max {
-            if let Some(button) = current.template(
-                "dailies/noble_tavern/maxed_hero_continue.png",
-                420..1010,
-                930..1680,
-                0.9,
-            )? {
+            if let Some(button) = max_hero_continue(&current)? {
                 driver.tap(&current, button)?;
                 dismissed_max = true;
                 continue;
@@ -981,6 +988,24 @@ mod tests {
         assert!(!confirmed_charge(1008, 858, 120));
         assert!(!confirmed_charge(1008, 1008, 0));
         assert!(!confirmed_charge(888, 1008, 120));
+    }
+
+    #[test]
+    #[ignore = "requires Windows OCR and the private Noble Tavern captures"]
+    fn captured_max_hero_warning_continues() {
+        // "Keep this hero in your Wish List?" now shows Continue on the left,
+        // beside Edit Heroes; the old search started right of it.
+        let warning = crate::afk_journey::progression::captured_in(
+            "ADBHELPER_TEST_TAVERN_CAPTURES",
+            "max_hero_wishlist",
+        );
+        let (x, y) = max_hero_continue(&warning)
+            .unwrap()
+            .expect("Continue found");
+        assert!(
+            (250..450).contains(&x) && (1280..1400).contains(&y),
+            "{x},{y}"
+        );
     }
 
     #[test]
