@@ -367,23 +367,28 @@ fn process_cards_prompt(screen: &Screen) -> bool {
     text.contains("processcards") && text.contains("upgrade")
 }
 
-/// The Stamina counter ("5000/5000") top right of the Homestead overview.
-const STAMINA_TEXT: vision::Rect = vision::Rect {
-    x: 740,
-    y: 10,
-    width: 240,
-    height: 65,
-};
+/// Crops around the Stamina counter, tried in order: on the overview the
+/// counter is about 770..950, in a workshop it runs further right before a
+/// "+". The OCR is sensitive to the crop edges, so several are tried.
+const STAMINA_CROPS: [(u32, u32); 3] = [(770, 180), (760, 200), (760, 300)];
 
-/// The Stamina counter top right of the Homestead overview. The full-screen
-/// OCR misses its orange digits on the dark night sky, so the counter is
+/// The Stamina counter top right of the Homestead overview or a workshop.
+/// The full-screen OCR misses it on the dark night sky, so the counter is
 /// also read on its own, enlarged.
 fn read_stamina(screen: &Screen) -> Option<u32> {
     parse_stamina(&text_in(screen, 760..950, 15..70)).or_else(|| {
-        crate::afk_journey::daily::crop_lines(&screen.gray, STAMINA_TEXT)
-            .ok()?
-            .iter()
-            .find_map(|line| parse_stamina(&line.text))
+        STAMINA_CROPS.iter().find_map(|&(x, width)| {
+            let rect = vision::Rect {
+                x,
+                y: 10,
+                width,
+                height: 65,
+            };
+            crate::afk_journey::daily::crop_lines(&screen.gray, rect)
+                .ok()?
+                .iter()
+                .find_map(|line| parse_stamina(&line.text))
+        })
     })
 }
 
@@ -585,6 +590,8 @@ struct Budget {
     out_of_stamina: bool,
     /// The last Stamina check could not confirm a value.
     stamina_unreadable: bool,
+    /// The Process Cards prompt was reported once this run.
+    process_cards_reported: bool,
     /// Requester slots skipped for the rest of the run.
     skipped: BTreeSet<usize>,
 }
@@ -597,6 +604,7 @@ impl Budget {
             may_craft: true,
             out_of_stamina: false,
             stamina_unreadable: false,
+            process_cards_reported: false,
             skipped: BTreeSet::new(),
         }
     }
@@ -778,14 +786,13 @@ fn craft_to_max(
         (ACTION_BUTTONS.len()..ACTION_BUTTONS.len() + GRAY_BUTTONS.len()).contains(&index)
     };
     let insufficient = blocking.len() - 1;
-    let mut declined = false;
     let Some((_, (found, _))) = wait_long(driver, 30, |s| {
         if process_cards_prompt(s) {
             // Upgrading spends resources, so the prompt is declined and only
             // reported; the workshop opens behind it.
-            if !declined {
+            if !budget.process_cards_reported {
                 log(tr!("homestead-process-cards-upgradable").to_owned());
-                declined = true;
+                budget.process_cards_reported = true;
             }
             driver.tap(s, PROCESS_CARDS_DECLINE)?;
             return Ok(None);
@@ -1001,6 +1008,21 @@ mod captures {
         check(
             "stamina on a dark sky",
             read_stamina(&load("stamina_5000")) == Some(5000),
+        );
+        // In a workshop the counter sits further right, before a "+".
+        check(
+            "stamina in a workshop",
+            read_stamina(&load("stamina_workshop")) == Some(4900),
+        );
+        // A crop of 740..980 read this one as "4800/5\"".
+        check(
+            "stamina 4800",
+            read_stamina(&load("stamina_4800")) == Some(4800),
+        );
+        // Below the cap the digits turn white.
+        check(
+            "stamina below the cap",
+            read_stamina(&load("stamina_4900")) == Some(4900),
         );
         check(
             "stamina on a light sky",
