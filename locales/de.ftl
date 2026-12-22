@@ -959,6 +959,7 @@ homestead-no-requests-left = Keine lieferbaren Aufträge mehr.
 homestead-request-delivered = Auftrag geliefert.
 homestead-crafted-batch = ×10-Stapel hergestellt.
 homestead-crafting-screen-did-not-load = Die Werkstatt wurde nicht geöffnet.
+homestead-round-limit = Homestead Requests hat nach vielen Runden ohne Fortschritt aufgehört; starte es erneut, um weiterzumachen.
 homestead-process-cards-upgradable = Du kannst Process Cards aufwerten. ADBHelper hat das übersprungen; werte sie bei Gelegenheit im Spiel auf.
 homestead-crafting-did-not-finish = Das Herstellen wurde nicht abgeschlossen.
 homestead-stamina-unreadable = Die Ausdauer war nicht sicher lesbar, daher wurde nichts mehr hergestellt; die übrigen Aufträge bleiben offen.

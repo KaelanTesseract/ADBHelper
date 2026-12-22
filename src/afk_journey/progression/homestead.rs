@@ -23,7 +23,7 @@ pub(super) fn recipe_missing(deck: Option<(u32, u32)>) -> bool {
 
 /// Every crafting batch runs at x10 and costs the same Stamina.
 const BATCH_STAMINA: u32 = 100;
-/// Requests rounds before the action gives up, as in the Python original.
+/// Requests rounds in a row without progress before the action gives up.
 const OUTER_ROUNDS: u32 = 15;
 
 /// Wish Points under a requester: digits with optional group separators, or
@@ -104,8 +104,9 @@ pub(super) fn daily_goal_reached(goal: HomesteadGoal, bar_done: bool) -> bool {
     goal == HomesteadGoal::DailyReward && bar_done
 }
 
-/// Bounds the Requests rounds; skipped requests keep it from spinning on
-/// one that cannot be fulfilled.
+/// Bounds the Requests rounds without progress; skipped requests keep it
+/// from spinning on one that cannot be fulfilled. A crafted batch starts the
+/// count again, so a long "use all Stamina" run is not cut short.
 #[derive(Debug, Default)]
 pub(super) struct RequestLoop {
     rounds: u32,
@@ -119,6 +120,11 @@ impl RequestLoop {
         }
         self.rounds += 1;
         true
+    }
+
+    /// A round made progress, such as a crafted batch.
+    pub(super) fn progressed(&mut self) {
+        self.rounds = 0;
     }
 }
 
@@ -665,7 +671,11 @@ fn deliver_requests(
         driver.tap(&screen, REQUESTS_ICON)?;
         pause(driver, 2)?;
         match deliver_visit(driver, progress, &mut budget, log)? {
-            Fulfillment::Crafted | Fulfillment::Skipped => enter_homestead(driver, log)?,
+            Fulfillment::Crafted => {
+                budget.run.progressed();
+                enter_homestead(driver, log)?;
+            }
+            Fulfillment::Skipped => enter_homestead(driver, log)?,
             Fulfillment::GoalReached => {
                 log(tr!("homestead-daily-goal-reached").to_owned());
                 driver.back()?;
@@ -683,6 +693,7 @@ fn deliver_requests(
             }
         }
     }
+    log(tr!("homestead-round-limit").to_owned());
     Ok(())
 }
 
@@ -1227,6 +1238,18 @@ mod tests {
     #[test]
     fn fifteen_rounds_end_the_requests() {
         let mut run = RequestLoop::default();
+        assert_eq!((0..20).filter(|_| run.next_round()).count(), 15);
+    }
+
+    #[test]
+    fn a_crafted_batch_starts_the_round_count_again() {
+        // A long "use all Stamina" run crafted 15 batches and stopped with
+        // 2600 Stamina left; only rounds without progress may end it.
+        let mut run = RequestLoop::default();
+        for _ in 0..40 {
+            assert!(run.next_round());
+            run.progressed();
+        }
         assert_eq!((0..20).filter(|_| run.next_round()).count(), 15);
     }
 }
