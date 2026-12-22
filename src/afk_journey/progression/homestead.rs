@@ -231,28 +231,40 @@ fn ocr_digits(text: &str) -> String {
         .map(|c| match c {
             'O' | 'o' => '0',
             'I' | 'l' | '|' => '1',
+            'B' => '8',
             other => other,
         })
         .collect()
 }
 
+/// Brightness cut-off and crop (top, height) tried for the Wish Points, in
+/// order. The card font reads differently with each: "18K" came out as
+/// "IBK", and "17K" only with a lower crop.
+const WISH_READS: [(u8, u32, u32); 4] = [
+    (215, 745, 105),
+    (215, 735, 60),
+    (230, 745, 105),
+    (200, 735, 60),
+];
+
 /// The Wish Points of the selected request: the small white number on the
 /// left "Basic Rewards" card. Its height differs between requesters, and
 /// exactly one line must be read, so two numbers never merge into one.
 fn read_wish_points(screen: &Screen) -> Result<Option<u32>, ActionError> {
-    let lines = white_text(
-        screen,
-        vision::Rect {
+    for (cut, y, height) in WISH_READS {
+        let rect = vision::Rect {
             x: 190,
-            y: 745,
+            y,
             width: 140,
-            height: 105,
-        },
-    )?;
-    Ok(match lines.as_slice() {
-        [line] => parse_wish_points(&ocr_digits(line)),
-        _ => None,
-    })
+            height,
+        };
+        if let [line] = white_text_at(screen, rect, cut)?.as_slice() {
+            if let Some(points) = parse_wish_points(&ocr_digits(line)) {
+                return Ok(Some(points));
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// What tapping the Requests bar's chest opened.
@@ -325,10 +337,15 @@ fn read_deck(screen: &Screen) -> Option<(u32, u32)> {
 /// art and bright banners behind the game's outlined white numbers and names
 /// do not turn into extra letters.
 fn white_text(screen: &Screen, rect: vision::Rect) -> Result<Vec<String>, ActionError> {
+    white_text_at(screen, rect, 215)
+}
+
+/// [`white_text`] with its own brightness cut-off.
+fn white_text_at(screen: &Screen, rect: vision::Rect, cut: u8) -> Result<Vec<String>, ActionError> {
     let mut white =
         image::imageops::crop_imm(&screen.gray, rect.x, rect.y, rect.width, rect.height).to_image();
     for pixel in white.pixels_mut() {
-        pixel.0[0] = if pixel.0[0] > 215 { 0 } else { 255 };
+        pixel.0[0] = if pixel.0[0] > cut { 0 } else { 255 };
     }
     let lines = crate::afk_journey::daily::crop_lines(
         &white,
@@ -1036,6 +1053,15 @@ mod captures {
             "no process cards prompt on the workshop",
             !process_cards_prompt(&load("craft_screen")),
         );
+        // "18K" read as "IBK"; "17K" read nothing with the first crop.
+        check(
+            "wish 18k",
+            read_wish_points(&load("wish_18k")).unwrap() == Some(18000),
+        );
+        check(
+            "wish 17k",
+            read_wish_points(&load("wish_17k")).unwrap() == Some(17000),
+        );
         let rewards = load("chest_rewards");
         let panel = load("chest_panel");
         let before = load("chest_before");
@@ -1116,6 +1142,8 @@ mod tests {
         assert_eq!(parse_wish_points(&ocr_digits("121<")), Some(12_000));
         assert_eq!(parse_wish_points(&ocr_digits("141<")), Some(14_000));
         assert_eq!(parse_wish_points(&ocr_digits("12<")), None);
+        // The 8 of "18K" comes out as a B.
+        assert_eq!(parse_wish_points(&ocr_digits("IBK")), Some(18_000));
     }
 
     #[test]
