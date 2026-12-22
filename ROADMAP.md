@@ -95,6 +95,7 @@ Verfügbare Events zuerst umsetzen. Titan Reaver und Synergy & CC benötigen die
 
 ## Release-Stand
 
+- 0.8.9: Fix: Homestead Requests übersah Aufträge mit Wish Points wie 18K/17K und brach bei „Ganze Ausdauer“ nach 15 Runden still ab; jetzt zählen nur Runden ohne Fortschritt. [GitHub-Release](https://github.com/KaelanTesseract/ADBHelper/releases/tag/v0.8.9)
 - 0.8.8: Fix: Homestead Requests lieferte nur einmal – Ausdauer auf dunklem Nachthimmel, bei 4800 und in der Werkstatt jetzt lesbar; das neue „Process Cards aufwerten?“-Fenster wird abgelehnt und gemeldet. [GitHub-Release](https://github.com/KaelanTesseract/ADBHelper/releases/tag/v0.8.8)
 - 0.8.7: Fix: Noble Tavern · Single Pull hing an der Frage, ob ein Held auf Höchststufe auf der Wunschliste bleiben soll („Continue“ steht jetzt links); die App tippt „Continue“ und meldet, dass die Wunschliste angepasst werden sollte. [GitHub-Release](https://github.com/KaelanTesseract/ADBHelper/releases/tag/v0.8.7)
 - 0.8.6: Fix: Forge Equipment übersah herstellbare Teile, wenn ihre „Forge“-Schilder direkt nebeneinander lagen; die Schilder werden jetzt an ihrer grünen Farbe erkannt. [GitHub-Release](https://github.com/KaelanTesseract/ADBHelper/releases/tag/v0.8.6)
