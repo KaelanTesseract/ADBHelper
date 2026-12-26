@@ -39,6 +39,7 @@
     "galahad": "unit/Gala.png",
     "gerda": "unit/Gerda.png",
     "granny-dahnie": "unit/Granny_Dahnie.png",
+    "grezhul": "unit/Grezhul.png",
     "gunnar": "unit/Gunnar.png",
     "gwyneth": "unit/Gwyneth.png",
     "harak": "unit/Harak.png",
@@ -116,6 +117,7 @@
     "talene": "unit/Talene.png",
     "tasi": "unit/Tasi.png",
     "temesia": "unit/Temesia.png",
+    "tephesia": "unit/Tephesia.png",
     "thador": "unit/Thador.png",
     "thane": "unit/Thane.png",
     "thoran": "unit/Thoran.png",
@@ -145,6 +147,6 @@
     "wedge-of-matter": "unit/phantimal/Wedge_of_Matter.png"
   },
   "missing": {
-    "tephesia": "not on Yaphalla"
+    "brock": "not on Yaphalla"
   }
 }

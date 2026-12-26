@@ -524,6 +524,8 @@ mod tests {
             "elijah-&-lailah",
             "taichi-&-agumon",
             "granny-dahnie",
+            "tephesia",
+            "grezhul",
         ] {
             assert!(hexes.heroes.contains_key(id), "no hex for {id}");
         }
@@ -537,7 +539,12 @@ mod tests {
         for file in hexes.heroes.values().chain(hexes.units.values()) {
             assert!(is_hex_path(file), "odd path {file}");
         }
-        assert!(hexes.missing.contains_key("tephesia"));
+        for id in hexes.missing.keys() {
+            assert!(
+                !hexes.heroes.contains_key(id) && !hexes.units.contains_key(id),
+                "{id} is both matched and missing"
+            );
+        }
     }
 
     fn is_hex_path(file: &str) -> bool {
